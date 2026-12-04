@@ -33,6 +33,7 @@
 #define SX_CLIENT_NONE          0
 #define SX_CLIENT_037R1         1
 #define SX_CLIENT_03DL          2
+#define SX_CLIENT_ANDROID       3
 
 #define SX_MODEL_PED            0
 #define SX_MODEL_VEHICLE        1
@@ -652,6 +653,7 @@ static stock SX_HandleClient(playerid, const text[])
         SX_NextField(text, pos, field);
         if (!strcmp(field, "037R1")) gSX_Client[playerid] = SX_CLIENT_037R1;
         else if (!strcmp(field, "03DL")) gSX_Client[playerid] = SX_CLIENT_03DL;
+        else if (!strcmp(field, "android")) gSX_Client[playerid] = SX_CLIENT_ANDROID;
         else return 0;
         if (gSX_Active[playerid]) return 1;
         gSX_Active[playerid] = true;

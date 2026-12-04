@@ -62,7 +62,8 @@ supported file types: `.dff .txd .col .ifp .dat .wav .mp3 .ogg`
 ## repository layout
 
 ```
-client/            sampx.asi source
+client/            sampx.asi source (pc)
+android/           libsampx.so source, aml mod for gta sa android (experimental)
 server/sampx_http/ optional server plugin, serves assets over tcp on the game port
 pawn/sampx.inc     pawn api
 examples/          sxtest.pwn, demo filterscript (/sxmenu)
@@ -177,9 +178,61 @@ release only, samp-api struct layouts differ in debug builds.
 
 sampx_http: `build.bat` on windows (vs 2022 build tools), `build_linux.sh` on linux (g++-multilib).
 
+## android (aml)
+
+`android/` is an experimental port that builds `libsampx.so` as an
+[androidmodloader](https://github.com/RusJJ/AndroidModLoader) mod. it speaks the same protocol, so
+the server side doesn't change. android clients identify as `SX_CLIENT_ANDROID`.
+
+status: written against the exported `libGTASA.so` symbols, not tested on a device yet.
+
+supported on android right now:
+
+- asset download over `http://` (no https, use sampx_http or a plain http host)
+- global model replacement: skins, vehicles, weapons, objects with collision and draw distance
+- timecyc override
+- world particle fx, post fx flags, camera shake
+
+not ported yet: per-vehicle variants, per-player weapon skins, attached fx, audio, animations and
+the ui layer. those need the sa-mp client's player/vehicle pools, which differ per android client.
+
+### sa-mp client bridge
+
+there's no single sa-mp android client, and each build has its own `libsamp.so`. the bridge needs two
+functions from it: the one that adds a line to the chat, and the one that sends a chat command. you
+set them in the aml config (`android/sampx.ini.example` shows the keys):
+
+| key | meaning |
+|-----|---------|
+| `library` | name of the client library, default `libsamp.so` |
+| `chat_symbol` / `chat_offset` | exported symbol or hex offset of the add-chat-message function |
+| `chat_args` | its signature: `this_text`, `this_color_text`, `this_text_color` or `text` |
+| `send_symbol` / `send_offset` | symbol or hex offset of the send-command function |
+| `send_this_symbol` / `send_this_offset` | global that holds the object the send function is called on |
+| `send_args` | `this_text` or `text` |
+
+offsets are relative to the library base. for thumb functions add 1 to the offset. you can find
+them by opening the client's `libsamp.so` in ida or ghidra and following the string references for
+chat and commands. until both functions are set, the mod stays idle and logs a hint to `sampx.log`.
+
+### building
+
+needs the android ndk (r21+), cmake and an androidmodloader checkout.
+
+```
+cmake -S android -B android/build -G Ninja -DCMAKE_TOOLCHAIN_FILE=<ndk>/build/cmake/android.toolchain.cmake -DANDROID_ABI=armeabi-v7a -DANDROID_PLATFORM=android-21 -DAML_DIR=<path to AndroidModLoader>
+cmake --build android/build
+```
+
+copy `libsampx.so` into aml's `mods` folder. the log is written to `sampx.log` in the game's
+android data folder and to logcat with the `SAMPX` tag.
+
+things to verify first on a device: the model info field offsets in `android/src/gta.h` (taken
+from the 32-bit pc layout), the timecyc array types, and the `CreateFxSystem` signature.
+
 ## limitations
 
-- gta sa 1.0 us executable only.
+- pc: gta sa 1.0 us executable only. android: 32-bit (armeabi-v7a) `libGTASA.so` only.
 - global carrier replacements affect every entity using that id on clients with the plugin, so pick
   ids your server doesn't use.
 - 0.3.dl supports native skins and objects, vehicles still go through carriers.
@@ -191,6 +244,7 @@ sampx_http: `build.bat` on windows (vs 2022 build tools), `build_linux.sh` on li
 - [safetyhook](https://github.com/cursey/safetyhook) by cursey
 - [bass](https://www.un4seen.com/) by un4seen
 - [pawn.raknet](https://github.com/katursis/Pawn.RakNet) by katursis
+- [androidmodloader](https://github.com/RusJJ/AndroidModLoader) by rusjj
 
 the mods shown in the video (lamborghini huracan, ferrari f40, mari rose, m4a1 twd by n4speed, and
 the mount chiliad basecamp by red county mta) belong to their authors. they are not part of this

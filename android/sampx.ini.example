@@ -1,0 +1,10 @@
+[samp]
+library = libsamp.so
+chat_symbol =
+chat_offset = 0
+chat_args = this_text
+send_symbol =
+send_offset = 0
+send_this_symbol =
+send_this_offset = 0
+send_args = this_text
