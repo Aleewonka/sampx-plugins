@@ -1,0 +1,14 @@
+build/
+out/
+obj/
+.vs/
+.vscode/
+*.asi
+*.dll
+*.so
+*.lib
+*.exp
+*.pdb
+*.amx
+sampx_assets/
+server.cfg

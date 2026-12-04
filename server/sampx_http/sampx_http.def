@@ -1,0 +1,6 @@
+LIBRARY sampx_http
+EXPORTS
+    Supports
+    Load
+    Unload
+    ProcessTick
