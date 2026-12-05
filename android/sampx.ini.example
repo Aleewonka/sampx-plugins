@@ -1,5 +1,5 @@
 [samp]
-library = libsamp.so
+library = auto
 chat_symbol =
 chat_offset = 0
 chat_args = this_text
@@ -7,4 +7,19 @@ send_symbol =
 send_offset = 0
 send_this_symbol =
 send_this_offset = 0
-send_args = this_text
+send_args = auto
+
+[sound]
+volume = 100
+
+[variants]
+rebuild_spawned = 1
+low_render = 1
+far_distance = 60
+far_count = 15
+
+[gta]
+matrix_pos = 48
+vehicle_info_size = 0
+weapon_info_size = 40
+audio_settings_size = 36

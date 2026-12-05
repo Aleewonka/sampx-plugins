@@ -53,7 +53,7 @@ void Dispatch(const std::string& line) {
 }
 
 void SendHello() {
-    std::string line = "hello|" + std::to_string(kProtocolVersion) + "|android|skin,veh,obj,wep,tcyc,fx";
+    std::string line = "hello|" + std::to_string(kProtocolVersion) + "|android|skin,veh,obj,wep,tcyc,fx,sfx,wsnd,vsnd,vvar,wvar";
     g_outbox.push_front(line);
 }
 

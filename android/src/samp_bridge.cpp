@@ -78,19 +78,53 @@ void* ChatHookFn(ChatArgs a) {
     }
 }
 
+struct Preset {
+    const char* library;
+    const char* name;
+    const char* sendSymbol;
+    SendArgs sendArgs;
+};
+
+constexpr Preset kPresets[] = {
+    {"libAlyn_SAMPMOBILE.so", "alyn", "_ZN11SAMPNetwork15SendChatCommandEPKc", SendArgs::Text},
+    {"libsamp.so", "james", "", SendArgs::ThisText},
+};
+
+const Preset* DetectPreset() {
+    for (const auto& p : kPresets)
+        if (aml::LibBase(p.library)) return &p;
+    return nullptr;
+}
+
 }
 
 bool Init(ChatFilter filter) {
     if (g_hooked) return true;
     if (!g_firstTry) g_firstTry = Ticks();
-    std::string lib = aml::CfgString("samp", "library", "libsamp.so");
+    std::string lib = aml::CfgString("samp", "library", "auto");
+    const Preset* preset = nullptr;
+    if (lib.empty() || lib == "auto") {
+        preset = DetectPreset();
+        if (!preset) return false;
+        lib = preset->library;
+    }
     if (!aml::LibBase(lib.c_str())) return false;
 
     uintptr_t chat = Resolve(lib, "chat_symbol", "chat_offset");
     g_sendFn = Resolve(lib, "send_symbol", "send_offset");
     g_sendThis = Resolve(lib, "send_this_symbol", "send_this_offset");
     g_chatArgs = ParseChatArgs(aml::CfgString("samp", "chat_args", "this_text"));
-    g_sendArgs = aml::CfgString("samp", "send_args", "this_text") == "text" ? SendArgs::Text : SendArgs::ThisText;
+    std::string sendArgs = aml::CfgString("samp", "send_args", "auto");
+    g_sendArgs = sendArgs == "text" ? SendArgs::Text : SendArgs::ThisText;
+    if (!g_sendFn && preset && preset->sendSymbol[0]) {
+        g_sendFn = aml::Sym(lib.c_str(), preset->sendSymbol);
+        if (sendArgs == "auto") g_sendArgs = preset->sendArgs;
+    }
+    static bool logged = false;
+    if (!logged) {
+        logged = true;
+        Log("samp client: %s (%s)", preset ? preset->name : "custom", lib.c_str());
+    }
 
     if (!chat || !g_sendFn) {
         if (!g_warned && Ticks() - g_firstTry > 10000) {

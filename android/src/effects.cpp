@@ -1,4 +1,5 @@
 #include "effects.h"
+#include "entities.h"
 #include "gta.h"
 #include "protocol.h"
 #include "util.h"
@@ -39,8 +40,14 @@ void SpawnFx(const Args& a) {
     std::string name = Arg(a, 1);
     if (!IsSafeName(name)) return;
     std::string type = Arg(a, 2);
-    if (!type.empty() && type != "w") return;
     RwV3d pos{ToFloat(Arg(a, 4)), ToFloat(Arg(a, 5)), ToFloat(Arg(a, 6))};
+    if (!type.empty() && type != "w") {
+        Vec3 base;
+        if (type.size() != 1 || !entities::Position(type[0], ToInt(Arg(a, 3), -1), base)) return;
+        pos.x += base.x;
+        pos.y += base.y;
+        pos.z += base.z;
+    }
     int duration = ToInt(Arg(a, 7), 0);
 
     FxSystem* fx = api.CreateFxSystem(api.fxManager, name.c_str(), &pos, nullptr, 1);

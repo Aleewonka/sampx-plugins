@@ -238,6 +238,10 @@ void Init() {
 
     net::On("ack", [](const Args& a) {
         std::string url = Arg(a, 1);
+        if (url.rfind("https://", 0) == 0) {
+            url = "http://" + url.substr(8);
+            Log("https is not supported on android, trying %s", url.c_str());
+        }
         if (url.rfind("http://", 0) == 0) {
             if (url.back() != '/') url.push_back('/');
             g_baseUrl = url;

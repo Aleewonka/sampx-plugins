@@ -13,12 +13,33 @@ struct FxSystem;
 namespace sx::gta {
 
 constexpr int kMaxModels = 20000;
+#if defined(__aarch64__)
+constexpr uintptr_t kMiRefCount = 0x0C;
+constexpr uintptr_t kMiTxdIndex = 0x0E;
+constexpr uintptr_t kMiColModel = 0x18;
+constexpr uintptr_t kMiDrawDistance = 0x20;
+constexpr uintptr_t kMiRwObject = 0x28;
+constexpr size_t kColModelAlloc = 0x80;
+constexpr uintptr_t kAtomicGeometry = 0x30;
+constexpr size_t kWeaponBackup = 0xA0;
+constexpr uintptr_t kDefEntMatrix = 0x18;
+constexpr uintptr_t kDefEntPlacement = 0x08;
+constexpr uintptr_t kDefEntRwObject = 0x20;
+constexpr uintptr_t kDefEntModel = 0x2E;
+#else
 constexpr uintptr_t kMiRefCount = 0x08;
 constexpr uintptr_t kMiTxdIndex = 0x0A;
 constexpr uintptr_t kMiColModel = 0x14;
 constexpr uintptr_t kMiDrawDistance = 0x18;
 constexpr uintptr_t kMiRwObject = 0x1C;
 constexpr size_t kColModelAlloc = 0x40;
+constexpr uintptr_t kAtomicGeometry = 0x18;
+constexpr size_t kWeaponBackup = 0x60;
+constexpr uintptr_t kDefEntMatrix = 0x14;
+constexpr uintptr_t kDefEntPlacement = 0x04;
+constexpr uintptr_t kDefEntRwObject = 0x18;
+constexpr uintptr_t kDefEntModel = 0x22;
+#endif
 
 struct Api {
     void (*GameProcess)() = nullptr;
@@ -30,6 +51,7 @@ struct Api {
 
     int (*FindTxdSlot)(const char*) = nullptr;
     int (*AddTxdSlot)(const char*) = nullptr;
+    int (*AddTxdSlotDb)(const char*, const char*, bool) = nullptr;
     bool (*LoadTxd)(int, const char*) = nullptr;
     void (*TxdAddRef)(int) = nullptr;
     void (*TxdRemoveRef)(int) = nullptr;
@@ -73,7 +95,39 @@ struct Api {
 
     void* camera = nullptr;
     void (*CamShakeNoPos)(void*, float) = nullptr;
+
+    void** vehiclePool = nullptr;
+    void** pedPool = nullptr;
+    void* (*GetVehicle)(int) = nullptr;
+    void* (*GetPed)(int) = nullptr;
+    void* (*FindPlayerPed)(int) = nullptr;
+    void* (*FindPlayerVehicle)(int, bool) = nullptr;
+    uintptr_t automobileVtable = 0;
+    void (*AutomobileSetModelIndex)(void*, unsigned) = nullptr;
+    void (*VehicleSetupRender)(void*) = nullptr;
+    void (*VehicleResetAfterRender)(void*) = nullptr;
+    void (*PedAddWeaponModel)(void*, int) = nullptr;
+    void (*PedRemoveWeaponModel)(void*, int) = nullptr;
+    void (*EntityDeleteRwObject)(void*) = nullptr;
+    void (*WeaponFire)(void*, int, void*, int) = nullptr;
+    uint8_t* vehicleAudioSettings = nullptr;
 };
+
+struct Layout {
+    uintptr_t entMatrix = kDefEntMatrix;
+    uintptr_t entPlacement = kDefEntPlacement;
+    uintptr_t entRwObject = kDefEntRwObject;
+    uintptr_t entModel = kDefEntModel;
+    uintptr_t matRight = 0x00;
+    uintptr_t matPos = 0x30;
+    uintptr_t poolByteMap = 0x04;
+    uintptr_t poolSize = 0x08;
+    size_t vehicleInfoSize = 0;
+    size_t weaponInfoSize = 0x28;
+    size_t audioSettingsSize = 0x24;
+};
+
+extern Layout layout;
 
 extern Api api;
 
@@ -85,6 +139,16 @@ template <typename T>
 T& Field(void* base, uintptr_t offset) {
     return *reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(base) + offset);
 }
+
+struct Vec3 { float x = 0, y = 0, z = 0; };
+
+bool EntityPos(void* entity, Vec3& out);
+bool CameraRight(Vec3& out);
+int EntityModel(void* entity);
+void* EntityRwObject(void* entity);
+size_t VehicleInfoSize();
+
+int AddTxdSlot(const char* name);
 
 inline void* ModelInfo(int model) {
     return api.modelInfoPtrs && model >= 0 && model < kMaxModels ? api.modelInfoPtrs[model] : nullptr;

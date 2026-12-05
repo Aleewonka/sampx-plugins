@@ -56,7 +56,7 @@ int EnsureTxdSlot(int model) {
     char name[24];
     std::snprintf(name, sizeof(name), "sx_%d", model);
     int slot = api.FindTxdSlot(name);
-    if (slot == -1) slot = api.AddTxdSlot(name);
+    if (slot == -1) slot = AddTxdSlot(name);
     return slot;
 }
 
@@ -92,17 +92,6 @@ RpAtomic* FirstAtomicCb(RpAtomic* atomic, void* data) {
     return nullptr;
 }
 
-RpClump* ReadClump(const std::string& path, bool vehicle) {
-    RwStream* stream = api.RwStreamOpen(kRwStreamFile, kRwStreamRead, path.c_str());
-    if (!stream) return nullptr;
-    if (vehicle) api.UseCommonVehicleTxd();
-    RpClump* clump = nullptr;
-    if (api.RwStreamFindChunk(stream, kRwClumpChunk, nullptr, nullptr)) clump = api.RpClumpStreamRead(stream);
-    if (vehicle) api.StopCommonVehicleTxd();
-    api.RwStreamClose(stream, nullptr);
-    return clump;
-}
-
 void DeleteRwObject(Kind kind, void* mi, bool atomic) {
     if (atomic) api.AtomicDeleteRwObject(mi);
     else if (kind == Kind::Vehicle && api.VehicleDeleteRwObject) api.VehicleDeleteRwObject(mi);
@@ -117,15 +106,6 @@ void SetClump(Kind kind, void* mi, RpClump* clump) {
     case Kind::Weapon: api.WeaponSetClump(mi, clump); break;
     default: api.ClumpSetClump(mi, clump); break;
     }
-}
-
-bool LoadOriginal(int model) {
-    void* mi = ModelInfo(model);
-    if (!mi) return false;
-    if (Field<void*>(mi, kMiRwObject)) return true;
-    api.RequestModel(model, kGameRequired | kKeepInMemory);
-    api.LoadAllRequestedModels(false);
-    return Field<void*>(mi, kMiRwObject) != nullptr;
 }
 
 bool Apply(Replacement& r) {
@@ -233,6 +213,26 @@ Kind ParseKind(const std::string& s) {
     return Kind::Object;
 }
 
+}
+
+RpClump* ReadClump(const std::string& path, bool vehicle) {
+    RwStream* stream = api.RwStreamOpen(kRwStreamFile, kRwStreamRead, path.c_str());
+    if (!stream) return nullptr;
+    if (vehicle) api.UseCommonVehicleTxd();
+    RpClump* clump = nullptr;
+    if (api.RwStreamFindChunk(stream, kRwClumpChunk, nullptr, nullptr)) clump = api.RpClumpStreamRead(stream);
+    if (vehicle) api.StopCommonVehicleTxd();
+    api.RwStreamClose(stream, nullptr);
+    return clump;
+}
+
+bool LoadOriginal(int model) {
+    void* mi = ModelInfo(model);
+    if (!mi) return false;
+    if (Field<void*>(mi, kMiRwObject)) return true;
+    api.RequestModel(model, kGameRequired | kKeepInMemory);
+    api.LoadAllRequestedModels(false);
+    return Field<void*>(mi, kMiRwObject) != nullptr;
 }
 
 void Init() {

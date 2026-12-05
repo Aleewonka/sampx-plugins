@@ -188,13 +188,28 @@ status: written against the exported `libGTASA.so` symbols, not tested on a devi
 
 supported on android right now:
 
-- asset download over `http://` (no https, use sampx_http or a plain http host)
+- asset download over `http://`. an `https://` asset url is retried as `http://`, so the host has
+  to answer without ssl
 - global model replacement: skins, vehicles, weapons, objects with collision and draw distance
 - timecyc override
 - world particle fx, post fx flags, camera shake
+- per-vehicle variants and per-player weapon skins
+- engine sounds, weapon sounds and swaps, positional and attached sounds, attached fx
 
-not ported yet: per-vehicle variants, per-player weapon skins, attached fx, audio, animations and
-the ui layer. those need the sa-mp client's player/vehicle pools, which differ per android client.
+the sa-mp client's player/vehicle pools differ per android client, so the server include sends
+android clients `me|playerid` after `ack`, a hint as soon as a tracked entity streams in, and every
+`SX_HINT_INTERVAL` ms (500) the entities that moved more than 3 m, with a full refresh every
+`SX_HINT_FULL_EVERY` ticks. each hint is an
+`ent|p,id,vehicle,x,y,z|v,id,model,x,y,z,engine|o,id,0,x,y,z` line for streamed players with weapon
+skins, vehicles with a variant or engine sound, and targets of attached sounds and fx. the mod maps
+each hint to the nearest gta pool entity. audio uses the client's `libbass.so` when present and
+falls back to aml audio (volume only).
+
+far variant vehicles fall back to the stock model when many are around (`[variants] low_render`).
+the mod builds for armeabi-v7a (client James, `libsamp.so`) and arm64-v8a (client Alyn,
+`libAlyn_SAMPMOBILE.so`); `[samp] library = auto` picks the loaded client.
+
+not ported yet: animations and the ui layer.
 
 ### sa-mp client bridge
 
@@ -214,6 +229,19 @@ set them in the aml config (`android/sampx.ini.example` shows the keys):
 offsets are relative to the library base. for thumb functions add 1 to the offset. you can find
 them by opening the client's `libsamp.so` in ida or ghidra and following the string references for
 chat and commands. until both functions are set, the mod stays idle and logs a hint to `sampx.log`.
+
+### troubleshooting
+
+check `sampx.log` in the game's android data folder, or logcat with the `SAMPX` tag.
+
+| log | cause |
+|-----|-------|
+| no log at all | aml didn't load the mod. check the `mods` folder and that it's an armeabi-v7a build |
+| `libGTASA.so not found` | not the 32-bit gta sa android build |
+| `libGTASA: missing ...` | different libGTASA version, that symbol needs adjusting |
+| `chat/send addresses are not configured` | most common one. the bridge addresses for your sa-mp client aren't set |
+| `samp bridge ready` but no `session active` | wrong addresses or `chat_args` / `send_args`, or the server runs an old `sampx.inc` |
+| `connect to ... failed` | server method: game port not open for tcp or sampx_http not loaded. http method: host not reachable over plain http |
 
 ### building
 

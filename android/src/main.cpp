@@ -1,12 +1,15 @@
 #include "aml.h"
 #include "downloader.h"
 #include "effects.h"
+#include "entities.h"
 #include "gta.h"
 #include "models.h"
 #include "protocol.h"
 #include "samp_bridge.h"
+#include "sound.h"
 #include "timecyc.h"
 #include "util.h"
+#include "variants.h"
 
 namespace {
 
@@ -21,6 +24,9 @@ void Tick() {
         sx::models::Init();
         sx::timecyc::Init();
         sx::effects::Init();
+        sx::entities::Init();
+        sx::sound::Init();
+        sx::variants::Init();
         sx::dl::Init();
     }
     if (!g_sampReady) {
@@ -31,6 +37,9 @@ void Tick() {
     sx::dl::Process();
     sx::models::Process();
     sx::effects::Process();
+    sx::entities::Process();
+    sx::sound::Process();
+    sx::variants::Process();
 }
 
 void HookedProcess() {

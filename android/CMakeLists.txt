@@ -26,6 +26,9 @@ set(SAMPX_SOURCES
     src/models.cpp
     src/timecyc.cpp
     src/effects.cpp
+    src/entities.cpp
+    src/sound.cpp
+    src/variants.cpp
 )
 
 foreach(extra mod/config.cpp mod/logger.cpp)

@@ -24,6 +24,10 @@ bool Hook(uintptr_t target, void* fn, void** original) {
     return true;
 }
 
+void Unprotect(uintptr_t addr, size_t len) {
+    ::aml->Unprot(addr, len);
+}
+
 std::string DataDir() {
     const char* p = ::aml->GetAndroidDataPath();
     return p ? std::string(p) : std::string("/sdcard");
