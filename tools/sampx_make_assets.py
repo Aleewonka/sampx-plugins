@@ -5,7 +5,6 @@ RATE = 44100
 out = Path(sys.argv[1])
 gta = Path(sys.argv[2])
 
-
 def write_wav(name, samples):
     with wave.open(str(out / name), "wb") as w:
         w.setnchannels(1)
@@ -13,17 +12,14 @@ def write_wav(name, samples):
         w.setframerate(RATE)
         w.writeframes(b"".join(struct.pack("<h", int(max(-1.0, min(1.0, s)) * 32000)) for s in samples))
 
-
 def tone(freq, seconds, amp=0.5, decay=0.0):
     n = int(RATE * seconds)
     return [amp * math.sin(2 * math.pi * freq * i / RATE) * math.exp(-decay * i / RATE) for i in range(n)]
-
 
 def chime():
     a = tone(880, 0.25, 0.5, 6)
     b = tone(1318.5, 0.45, 0.5, 5)
     return a + b
-
 
 def alarm():
     n = int(RATE * 2.0)
@@ -35,7 +31,6 @@ def alarm():
         s.append(0.45 * (1 if math.sin(phase) > 0 else -1) * 0.6 + 0.2 * math.sin(phase))
     return s
 
-
 def radio():
     notes = [523.25, 659.25, 783.99, 659.25, 587.33, 698.46, 880.0, 698.46]
     s = []
@@ -46,7 +41,6 @@ def radio():
             env = min(1.0, t * 40) * math.exp(-3 * t)
             s.append(0.35 * env * (math.sin(2 * math.pi * f * t) + 0.3 * math.sin(4 * math.pi * f * t)))
     return s
-
 
 def engine():
     n = int(RATE * 1.0)
@@ -61,7 +55,6 @@ def engine():
         s.append(0.3 * v)
     return s
 
-
 def gunshot():
     random.seed(7)
     n = int(RATE * 0.6)
@@ -72,7 +65,6 @@ def gunshot():
         low += (noise - low) * 0.15
         s.append((0.9 * noise * math.exp(-40 * t) + 0.8 * low * math.exp(-8 * t)) + 0.5 * math.sin(2 * math.pi * 70 * t) * math.exp(-12 * t))
     return s
-
 
 def crimson_timecyc():
     src = (gta / "data" / "timecyc.dat").read_text(encoding="latin-1").splitlines()
@@ -95,7 +87,6 @@ def crimson_timecyc():
         v[40], v[41], v[42], v[43] = "90", "200", "30", "30"
         lines.append(" ".join(v))
     (out / "tc_crimson.dat").write_text("\n".join(lines) + "\n", encoding="latin-1")
-
 
 write_wav("sx_chime.wav", chime())
 write_wav("sx_alarm.wav", alarm())

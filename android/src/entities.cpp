@@ -38,6 +38,28 @@ std::unordered_map<int, Hint> g_peds;
 std::unordered_map<int, Hint> g_objects;
 bool g_dirty = false;
 
+std::unordered_map<int, void*> g_extVehicles;
+std::unordered_map<int, void*> g_extPeds;
+std::unordered_map<void*, int> g_extVehicleIds;
+std::unordered_map<void*, int> g_extPedIds;
+
+void SetExternal(std::unordered_map<int, void*>& byId, std::unordered_map<void*, int>& byPtr, int count, const int* ids, const uint64_t* ptrs) {
+    byId.clear();
+    byPtr.clear();
+    if (count <= 0 || !ids || !ptrs) return;
+    for (int i = 0; i < count; ++i) {
+        void* p = reinterpret_cast<void*>(static_cast<uintptr_t>(ptrs[i]));
+        if (!p || ids[i] < 0) continue;
+        byId[ids[i]] = p;
+        byPtr[p] = ids[i];
+    }
+}
+
+void* External(const std::unordered_map<int, void*>& m, int id) {
+    auto it = m.find(id);
+    return it == m.end() ? nullptr : it->second;
+}
+
 Pool* GetPool(void** var) {
     return var ? static_cast<Pool*>(*var) : nullptr;
 }
@@ -76,11 +98,14 @@ void* LocalPed() {
 
 void ResolveVehicles() {
     std::unordered_set<void*> claimed;
+    for (auto& [p, id] : g_extVehicleIds) claimed.insert(p);
     for (auto& [id, h] : g_vehicles)
-        if (StillValid(h, api.GetVehicle) && EntityModel(h.entity) == h.model) claimed.insert(h.entity);
+        if (g_extVehicles.count(id)) h.entity = nullptr;
+        else if (StillValid(h, api.GetVehicle) && EntityModel(h.entity) == h.model && !g_extVehicleIds.count(h.entity)) claimed.insert(h.entity);
         else h.entity = nullptr;
     for (auto& kv : g_vehicles) {
         Hint& h = kv.second;
+        if (g_extVehicles.count(kv.first)) continue;
         if (h.entity) {
             Vec3 p;
             if (EntityPos(h.entity, p) && Dist2(p, h.pos) <= kKeepMapped * kKeepMapped) continue;
@@ -107,17 +132,20 @@ void ResolvePeds() {
     void* local = LocalPed();
     std::unordered_set<void*> claimed;
     if (local) claimed.insert(local);
+    for (auto& [p, id] : g_extPedIds) claimed.insert(p);
     for (auto& [id, h] : g_peds) {
         if (id == g_localId) {
             h.entity = local;
             h.handle = -1;
             continue;
         }
-        if (StillValid(h, api.GetPed)) claimed.insert(h.entity);
+        if (g_extPeds.count(id)) h.entity = nullptr;
+        else if (StillValid(h, api.GetPed) && !g_extPedIds.count(h.entity)) claimed.insert(h.entity);
+        else h.entity = nullptr;
     }
     for (auto& kv : g_peds) {
         Hint& h = kv.second;
-        if (kv.first == g_localId) continue;
+        if (kv.first == g_localId || g_extPeds.count(kv.first)) continue;
         if (h.entity) {
             Vec3 p;
             if (EntityPos(h.entity, p) && Dist2(p, h.pos) <= kKeepMapped * kKeepMapped) continue;
@@ -172,6 +200,10 @@ void OnHints(const Args& a) {
 
 void Reset() {
     g_localId = -1;
+    g_extVehicles.clear();
+    g_extPeds.clear();
+    g_extVehicleIds.clear();
+    g_extPedIds.clear();
     g_vehicles.clear();
     g_peds.clear();
     g_objects.clear();
@@ -208,17 +240,20 @@ int LocalId() {
 }
 
 void* Vehicle(int id) {
+    if (void* v = External(g_extVehicles, id)) return v;
     return Lookup(g_vehicles, id, api.GetVehicle);
 }
 
 void* Ped(int id) {
     if (id == g_localId) return LocalPed();
+    if (void* p = External(g_extPeds, id)) return p;
     return Lookup(g_peds, id, api.GetPed);
 }
 
 int PlayerOfPed(void* ped) {
     if (!ped) return -1;
     if (g_localId >= 0 && ped == LocalPed()) return g_localId;
+    if (auto it = g_extPedIds.find(ped); it != g_extPedIds.end()) return it->second;
     for (auto& [id, h] : g_peds)
         if (h.entity == ped) return id;
     return -1;
@@ -226,12 +261,17 @@ int PlayerOfPed(void* ped) {
 
 int VehicleOf(void* vehicle) {
     if (!vehicle) return -1;
+    if (auto it = g_extVehicleIds.find(vehicle); it != g_extVehicleIds.end()) return it->second;
     for (auto& [id, h] : g_vehicles)
         if (h.entity == vehicle) return id;
     return -1;
 }
 
 bool EngineOn(void* vehicle) {
+    if (auto it = g_extVehicleIds.find(vehicle); it != g_extVehicleIds.end()) {
+        auto h = g_vehicles.find(it->second);
+        return h != g_vehicles.end() && h->second.extra != 0;
+    }
     for (auto& [id, h] : g_vehicles)
         if (h.entity == vehicle) return h.extra != 0;
     return false;
@@ -251,6 +291,18 @@ bool Position(char type, int id, Vec3& out) {
 
 void ForEachVehicle(void (*fn)(void*, int, void*), void* user) {
     ForEach(api.vehiclePool, api.GetVehicle, [&](void* e, int handle) { fn(e, handle, user); });
+}
+
+void SetExternalVehicles(int count, const int* ids, const uint64_t* ptrs) {
+    SetExternal(g_extVehicles, g_extVehicleIds, count, ids, ptrs);
+}
+
+void SetExternalPeds(int count, const int* ids, const uint64_t* ptrs) {
+    SetExternal(g_extPeds, g_extPedIds, count, ids, ptrs);
+}
+
+void SetLocalId(int id) {
+    if (id >= 0) g_localId = id;
 }
 
 }

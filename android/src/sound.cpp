@@ -6,8 +6,22 @@
 #include "protocol.h"
 #include "util.h"
 
+#if defined(SAMPX_RESAMP)
+using AudioSoundHandle = void*;
+using AudioVoiceHandle = void*;
+struct IAudio {
+    AudioSoundHandle LoadFromFile(const char*) { return nullptr; }
+    AudioVoiceHandle Play(AudioSoundHandle, float, bool) { return nullptr; }
+    void SetVolume(AudioVoiceHandle, float) {}
+    bool IsPlaying(AudioVoiceHandle) { return false; }
+    void Stop(AudioVoiceHandle) {}
+};
+#define AUDIO_INTERFACE_STR "none"
+static void* GetInterface(const char*) { return nullptr; }
+#else
 #include <mod/iaudio.h>
 #include <mod/interface.h>
+#endif
 
 #include <dlfcn.h>
 

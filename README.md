@@ -64,6 +64,7 @@ supported file types: `.dff .txd .col .ifp .dat .wav .mp3 .ogg`
 ```
 client/            sampx.asi source (pc)
 android/           libsampx.so source, aml mod for gta sa android (experimental)
+android/resamp/    lua loader for the ReSAMP build (libsampx_resamp.so, AL Loader)
 server/sampx_http/ optional server plugin, serves assets over tcp on the game port
 pawn/sampx.inc     pawn api
 examples/          sxtest.pwn, demo filterscript (/sxmenu)
@@ -184,12 +185,14 @@ sampx_http: `build.bat` on windows (vs 2022 build tools), `build_linux.sh` on li
 [androidmodloader](https://github.com/RusJJ/AndroidModLoader) mod. it speaks the same protocol, so
 the server side doesn't change. android clients identify as `SX_CLIENT_ANDROID`.
 
-status: written against the exported `libGTASA.so` symbols, not tested on a device yet.
+status: experimental.
 
 supported on android right now:
 
 - asset download over `http://`. an `https://` asset url is retried as `http://`, so the host has
-  to answer without ssl
+  to answer without ssl. a download has to match its `Content-Length`, and a cached `.dff` / `.txd`
+  / `.col` whose chunks run past the end of the file (a download that was cut short) is fetched
+  again
 - global model replacement: skins, vehicles, weapons, objects with collision and draw distance
 - timecyc override
 - world particle fx, post fx flags, camera shake
@@ -230,18 +233,61 @@ offsets are relative to the library base. for thumb functions add 1 to the offse
 them by opening the client's `libsamp.so` in ida or ghidra and following the string references for
 chat and commands. until both functions are set, the mod stays idle and logs a hint to `sampx.log`.
 
+### game structs
+
+the mobile game doesn't use the pc struct layouts. `CBaseModelInfo` keeps the model name
+(`char[21]`) after the hash key, and `CEntity`'s flags are 64 bits wide:
+
+| field | armeabi-v7a | arm64-v8a |
+|-------|-------------|-----------|
+| model info refs / txd / flags / col / lod / rw object | 0x1E / 0x20 / 0x28 / 0x2C / 0x30 / 0x34 | 0x22 / 0x24 / 0x2C / 0x30 / 0x38 / 0x40 |
+| `CWeaponModelInfo` size | 0x40 | 0x58 |
+| entity matrix / placement / rw object / model index | 0x14 / 0x04 / 0x18 / 0x26 | 0x18 / 0x08 / 0x20 / 0x32 |
+
+on start the mod reads the model info offsets again from `CBaseModelInfo::AddRef`,
+`CClumpModelInfo::SetClump` and `CBaseModelInfo::SetColModel` (thumb or arm64 code) and logs them
+as `model info layout: ...`. it
+checks the entity model index on the live vehicle pool (`entity model offset 0x.. confirmed`).
+`[gta] entity_model_offset` forces it; 0 (the default) means automatic. the old `entity_model` key
+held the pc offset and is ignored now.
+
+`gVehicleAudioSettings` is static in the game, so it's found through the address
+`CAEVehicleAudioEntity::GetVehicleAudioSettings` builds, then checked against known vehicles. the
+stock engine sound is muted through it.
+
+mobile texture lookups go to the game's texture databases before the current dictionary, and
+vehicles only look there. while a custom dff is read, the mod installs its own texture find callback
+that answers from the custom txd first.
+
+vehicle dffs carry their collision. the game's collision plugin gives it to the model info that
+`CCollisionPlugin::SetModelInfo` named, and the game only sets that while it loads a vehicle itself,
+so reading a dff outside of that writes through a null pointer. the mod points the plugin at a
+stand-in model info for each read. a replaced vehicle gets the new dff's collision, or keeps the
+original one when the dff has none (`DeleteRwObject` would free it otherwise, and a vehicle without
+a collision model crashes). the plugin copies the collision into a 64 KB scratch buffer, so a dff
+with a bigger one is refused.
+
+`[debug] dump_libs = 1` copies `libGTASA.so` and the sa-mp client library next to `sampx.log` (on a
+background thread, once) for offline analysis.
+
 ### troubleshooting
 
 check `sampx.log` in the game's android data folder, or logcat with the `SAMPX` tag.
 
 | log | cause |
 |-----|-------|
-| no log at all | aml didn't load the mod. check the `mods` folder and that it's an armeabi-v7a build |
-| `libGTASA.so not found` | not the 32-bit gta sa android build |
+| no log at all | aml didn't load the mod. check the `mods` folder and that the build matches the game (armeabi-v7a or arm64-v8a) |
+| `libGTASA.so not found` | not gta sa android |
 | `libGTASA: missing ...` | different libGTASA version, that symbol needs adjusting |
+| `entity model offset unclear` | vehicles aren't recognised, so variants and engine sounds stay off. send `sampx.log`, or set `[gta] entity_model_offset` |
+| `gVehicleAudioSettings not found` | custom engine sounds play, but the stock engine stays audible |
 | `chat/send addresses are not configured` | most common one. the bridge addresses for your sa-mp client aren't set |
 | `samp bridge ready` but no `session active` | wrong addresses or `chat_args` / `send_args`, or the server runs an old `sampx.inc` |
 | `connect to ... failed` | server method: game port not open for tcp or sampx_http not loaded. http method: host not reachable over plain http |
+| `download x (0 bytes, http 404) failed` | the file isn't in the asset folder of the server that answers the asset url (`sampx_assets` of the running server, or the http host). upload it there |
+| `download x cut short` / `the file is incomplete ... removed from the cache` | the transfer stopped early (network, timeout). it's downloaded again on the next try or connect |
+| `texture dictionary could not be read (...)` | the txd is complete but the game didn't accept it. the line names the biggest texture; smaller or dxt-compressed textures load more reliably |
+| `its collision is N bytes, the game reads at most 65536` | the dff's embedded collision is too big for the game's scratch buffer. shrink it |
 
 ### building
 
@@ -255,12 +301,49 @@ cmake --build android/build
 copy `libsampx.so` into aml's `mods` folder. the log is written to `sampx.log` in the game's
 android data folder and to logcat with the `SAMPX` tag.
 
-things to verify first on a device: the model info field offsets in `android/src/gta.h` (taken
-from the 32-bit pc layout), the timecyc array types, and the `CreateFxSystem` signature.
+for arm64 use `-DANDROID_ABI=arm64-v8a`. things to verify first on a device: the `model info layout`
+and `entity model offset` lines in `sampx.log`, the timecyc array types, and the `CreateFxSystem`
+signature.
+
+## resamp (al loader)
+
+ReSAMP (`com.alyn.resamp`, 64-bit) runs scripts through AL Loader instead of AML, so it gets its own
+build of the android code: `libsampx_resamp.so`, plus a lua loader, `android/resamp/sampx.lua`. the
+split follows how lua mods for ReSAMP are done: the lua side copies the `.so` to internal storage
+(`ffi.load` refuses `/sdcard`), loads it with `ffi`, and every frame hands it what the native code can't
+reach in ReSAMP:
+
+- samp state and the local player id (`sampGetGamestate`, `sampGetPlayerIdByCharHandle`)
+- exact samp id to game entity tables for streamed vehicles and players (`getAllVehicles`,
+  `sampGetVehicleIdByCarHandle`, `getAllChars`); pointers are resolved natively from the script
+  handles through `CPools`, and these ids win over the server's position hints
+- the chat channel: `#SX:` lines are taken out in `samp.events` `onServerMessage` (or the raw
+  ClientMessage rpc when `samp.events` is missing) and `/sx` commands go out through `sampSendChat`
+
+the client still says `android` in `hello`, so the server include and `sampx_http` don't change.
+inside the `.so`, `resa_platform.cpp` replaces aml (`dl_iterate_phdr`/`dlsym` with an own elf symbol
+lookup, a small arm64 inline hook in `resa_hook.cpp`, a plain ini reader) and `resa_bridge.cpp`
+replaces the `libsamp.so` chat hook. audio is bass only (aml's audio fallback isn't there).
+
+install:
+
+```
+Android/data/com.alyn.resamp/files/mods/AL Loader/scripts/sampx.lua
+Android/data/com.alyn.resamp/files/mods/AL Loader/lib/libsampx_resamp.so
+Android/data/com.alyn.resamp/files/mods/AL Loader/sampx.ini        (optional, same keys as sampx.ini.example)
+```
+
+the log and `sampx_cache` go to `Android/data/com.alyn.resamp/files`. build it (no aml checkout
+needed, arm64-v8a only):
+
+```
+cmake -S android -B android/build-resamp -G Ninja -DCMAKE_TOOLCHAIN_FILE=<ndk>/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DSAMPX_RESAMP=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build android/build-resamp
+```
 
 ## limitations
 
-- pc: gta sa 1.0 us executable only. android: 32-bit (armeabi-v7a) `libGTASA.so` only.
+- pc: gta sa 1.0 us executable only. android: gta sa 2.00 / 2.10 `libGTASA.so` (armeabi-v7a and arm64-v8a).
 - global carrier replacements affect every entity using that id on clients with the plugin, so pick
   ids your server doesn't use.
 - 0.3.dl supports native skins and objects, vehicles still go through carriers.

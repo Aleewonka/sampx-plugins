@@ -17,24 +17,108 @@
     #include <arpa/inet.h>
     #include <unistd.h>
     #include <signal.h>
+    #include <pthread.h>
+    #include <time.h>
     typedef int sock_t;
     #define PLUGIN_CALL
     #define PLUGIN_EXPORT extern "C" __attribute__((visibility("default")))
     #define CLOSESOCK close
     #define BAD_SOCK (-1)
+
+    extern "C" int __lxstat64(int ver, const char *path, struct stat64 *buf);
+    __asm__(".symver __lxstat64,__lxstat64@GLIBC_2.2");
+    __asm__(".symver pthread_create,pthread_create@GLIBC_2.1");
+    __asm__(".symver pthread_detach,pthread_detach@GLIBC_2.0");
+    __asm__(".symver pthread_join,pthread_join@GLIBC_2.0");
 #endif
 
 #include <atomic>
 #include <cctype>
 #include <cstdarg>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
+
+typedef void (*thread_fn)(void *);
+struct ThreadStart { thread_fn fn; void *arg; };
+
+#if defined(_WIN32)
+    typedef HANDLE thread_t;
+    static DWORD WINAPI ThreadTramp(LPVOID p)
+#else
+    typedef pthread_t thread_t;
+    static void *ThreadTramp(void *p)
+#endif
+{
+    ThreadStart s = *(ThreadStart *)p;
+    delete (ThreadStart *)p;
+    s.fn(s.arg);
+    return 0;
+}
+
+static bool SpawnThread(thread_fn fn, void *arg, thread_t *out)
+{
+    ThreadStart *s = new ThreadStart{ fn, arg };
+#if defined(_WIN32)
+    HANDLE h = CreateThread(nullptr, 0, ThreadTramp, s, 0, nullptr);
+    if (!h)
+    {
+        delete s;
+        return false;
+    }
+    if (out)
+        *out = h;
+    else
+        CloseHandle(h);
+#else
+    pthread_t t;
+    if (pthread_create(&t, nullptr, ThreadTramp, s) != 0)
+    {
+        delete s;
+        return false;
+    }
+    if (out)
+        *out = t;
+    else
+        pthread_detach(t);
+#endif
+    return true;
+}
+
+static void JoinThread(thread_t t)
+{
+#if defined(_WIN32)
+    WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+#else
+    pthread_join(t, nullptr);
+#endif
+}
+
+static void SleepMs(int ms)
+{
+#if defined(_WIN32)
+    Sleep((DWORD)ms);
+#else
+    timespec ts{ ms / 1000, (long)(ms % 1000) * 1000000L };
+    nanosleep(&ts, nullptr);
+#endif
+}
+
+static int ParseInt(const std::string &s)
+{
+    size_t i = 0;
+    bool neg = false;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+'))
+        neg = s[i++] == '-';
+    long v = 0;
+    for (; i < s.size() && s[i] >= '0' && s[i] <= '9' && v < 100000000; i++)
+        v = v * 10 + (s[i] - '0');
+    return (int)(neg ? -v : v);
+}
 
 #define SUPPORTS_VERSION        0x0200
 #define SUPPORTS_PROCESS_TICK   0x20000
@@ -124,19 +208,19 @@ static void LoadConfig()
     ReadKeyValues("server.cfg", server, true);
     ReadKeyValues("plugins/sampx_http.cfg", cfg, false);
 
-    int serverPort = server.count("port") ? atoi(server["port"].c_str()) : 7777;
+    int serverPort = server.count("port") ? ParseInt(server["port"]) : 7777;
     if (cfg.count("port"))
-        g_cfg.port = atoi(cfg["port"].c_str());
+        g_cfg.port = ParseInt(cfg["port"]);
     if (g_cfg.port <= 0 || g_cfg.port > 65535)
         g_cfg.port = serverPort;
     if (cfg.count("dir") && !cfg["dir"].empty())
         g_cfg.dir = cfg["dir"];
     if (cfg.count("max_connections"))
-        g_cfg.maxConnections = atoi(cfg["max_connections"].c_str());
+        g_cfg.maxConnections = ParseInt(cfg["max_connections"]);
     if (cfg.count("max_per_ip"))
-        g_cfg.maxPerIp = atoi(cfg["max_per_ip"].c_str());
+        g_cfg.maxPerIp = ParseInt(cfg["max_per_ip"]);
     if (cfg.count("enabled"))
-        g_cfg.enabled = atoi(cfg["enabled"].c_str()) != 0;
+        g_cfg.enabled = ParseInt(cfg["enabled"]) != 0;
 
     if (g_cfg.maxConnections < 1)
         g_cfg.maxConnections = 64;
@@ -149,7 +233,8 @@ static void LoadConfig()
 static std::atomic<bool> g_running{ false };
 static std::atomic<int> g_active{ 0 };
 static sock_t g_listen = BAD_SOCK;
-static std::thread g_acceptThread;
+static thread_t g_acceptThread;
+static bool g_acceptStarted = false;
 static std::mutex g_ipLock;
 static std::map<unsigned long, int> g_perIp;
 
@@ -241,8 +326,8 @@ static bool IsRegularFile(const std::string &path, long long &size)
     size = ((long long)fad.nFileSizeHigh << 32) | fad.nFileSizeLow;
     return true;
 #else
-    struct stat st;
-    if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+    struct stat64 st;
+    if (__lxstat64(3, path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
         return false;
     size = (long long)st.st_size;
     return true;
@@ -360,6 +445,15 @@ static void ClientThread(sock_t s, unsigned long ip)
     g_active--;
 }
 
+struct ClientArg { sock_t s; unsigned long ip; };
+
+static void ClientThreadEntry(void *p)
+{
+    ClientArg a = *(ClientArg *)p;
+    delete (ClientArg *)p;
+    ClientThread(a.s, a.ip);
+}
+
 static void AcceptLoop()
 {
     while (g_running)
@@ -371,7 +465,7 @@ static void AcceptLoop()
         {
             if (!g_running)
                 break;
-            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            SleepMs(50);
             continue;
         }
 
@@ -399,7 +493,16 @@ static void AcceptLoop()
             continue;
         }
 
-        std::thread(ClientThread, s, ip).detach();
+        ClientArg *ca = new ClientArg{ s, ip };
+        if (!SpawnThread(ClientThreadEntry, ca, nullptr))
+        {
+            delete ca;
+            CLOSESOCK(s);
+            std::lock_guard<std::mutex> lk(g_ipLock);
+            if (--g_perIp[ip] <= 0)
+                g_perIp.erase(ip);
+            g_active--;
+        }
     }
 }
 
@@ -443,7 +546,15 @@ static bool StartServer()
     }
 
     g_running = true;
-    g_acceptThread = std::thread(AcceptLoop);
+    g_acceptStarted = SpawnThread([](void *) { AcceptLoop(); }, nullptr, &g_acceptThread);
+    if (!g_acceptStarted)
+    {
+        g_running = false;
+        CLOSESOCK(g_listen);
+        g_listen = BAD_SOCK;
+        Log("Tidak bisa membuat thread.");
+        return false;
+    }
     return true;
 }
 
@@ -460,11 +571,14 @@ static void StopServer()
         CLOSESOCK(g_listen);
         g_listen = BAD_SOCK;
     }
-    if (g_acceptThread.joinable())
-        g_acceptThread.join();
+    if (g_acceptStarted)
+    {
+        JoinThread(g_acceptThread);
+        g_acceptStarted = false;
+    }
 
     for (int i = 0; i < 60 && g_active > 0; i++)
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        SleepMs(50);
 #if defined(_WIN32)
     WSACleanup();
 #endif
@@ -489,7 +603,7 @@ PLUGIN_EXPORT bool PLUGIN_CALL Load(void **ppData)
     bool started = StartServer();
     FlushLog();
     if (started)
-        logprintf("  sampx_http v1.0 by AufaaaQ loaded: folder '%s' at http://<ip-server>:%d/", g_cfg.dir.c_str(), g_cfg.port);
+        logprintf("  sampx_http v1.0 by AufaaaQ loaded: folder '%s' di http://<ip-server>:%d/", g_cfg.dir.c_str(), g_cfg.port);
     return true;
 }
 

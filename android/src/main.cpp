@@ -29,6 +29,7 @@ void Tick() {
         sx::variants::Init();
         sx::dl::Init();
     }
+    sx::gta::CheckEntityLayout();
     if (!g_sampReady) {
         g_sampReady = sx::samp::Init(&sx::net::FilterChat);
         if (!g_sampReady) return;
@@ -50,7 +51,7 @@ void HookedProcess() {
 }
 
 extern "C" void OnModLoad() {
-    sx::Log("sampx android loaded");
+    sx::Log("sampx android loaded (build " __DATE__ " " __TIME__ ")");
     if (!sx::gta::Init()) {
         sx::Log("libGTASA.so not found, sampx disabled");
         return;

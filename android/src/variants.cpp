@@ -33,7 +33,7 @@ struct Variant {
     bool assetsReady = false;
     bool built = false;
     bool failed = false;
-    int txdSlot = -1;
+    RwTexDictionary* dict = nullptr;
     std::vector<uint8_t> fields;
 };
 
@@ -45,7 +45,7 @@ struct WeaponVariant {
     bool assetsReady = false;
     bool built = false;
     bool failed = false;
-    int txdSlot = -1;
+    RwTexDictionary* dict = nullptr;
     void* rw = nullptr;
 };
 
@@ -59,7 +59,6 @@ std::unordered_map<std::string, WeaponVariant*> g_weaponByName;
 std::map<int, std::map<int, std::string>> g_playerWeapon;
 std::unordered_map<void*, int> g_pedWeapon;
 uint32_t g_lastTick = 0;
-int g_slotCounter = 0;
 bool g_rebuild = true;
 bool g_lowRender = true;
 float g_farDistance = 60.0f;
@@ -81,19 +80,11 @@ void Exchange(int model, std::vector<uint8_t>& fields) {
     std::swap_ranges(mi + kMiRwObject, mi + kMiRwObject + fields.size(), fields.begin());
 }
 
-bool LoadTxdSlot(const std::string& owner, const std::string& txd, int& out) {
-    if (out >= 0) return true;
-    char name[24];
-    std::snprintf(name, sizeof(name), "sxv_%d", ++g_slotCounter);
-    int slot = api.FindTxdSlot(name);
-    if (slot == -1) slot = AddTxdSlot(name);
-    if (slot < 0 || !api.LoadTxd(slot, dl::PathOf(txd).c_str())) {
-        Log("variant %s txd load failed: %s", owner.c_str(), txd.c_str());
-        return false;
-    }
-    api.TxdAddRef(slot);
-    out = slot;
-    return true;
+bool LoadDict(const std::string& owner, const std::string& txd, RwTexDictionary*& out) {
+    if (out) return true;
+    out = ReadTexDictionary(dl::PathOf(txd));
+    if (!out) Log("variant %s txd load failed: %s", owner.c_str(), txd.c_str());
+    return out != nullptr;
 }
 
 RpAtomic* CollectGeometry(RpAtomic* atomic, void* data) {
@@ -109,18 +100,14 @@ RpAtomic* FindVariantAtomic(RpAtomic* atomic, void* data) {
 }
 
 bool Build(Variant& v) {
+    if (!api.SetCurrentTxd) return false;
     size_t size = VehicleInfoSize();
     uint8_t* mi = Info(v.base);
     if (!size || !mi || !models::LoadOriginal(v.base)) return false;
-    if (!LoadTxdSlot(v.name, v.txd, v.txdSlot)) return false;
+    if (!LoadDict(v.name, v.txd, v.dict)) return false;
 
     std::vector<uint8_t> backup(mi, mi + size);
-    Field<int16_t>(mi, kMiTxdIndex) = static_cast<int16_t>(v.txdSlot);
-
-    api.PushCurrentTxd();
-    api.SetCurrentTxd(v.txdSlot);
-    RpClump* clump = models::ReadClump(dl::PathOf(v.dff), true);
-    api.PopCurrentTxd();
+    RpClump* clump = ReadClumpWithTextures(dl::PathOf(v.dff), v.dict, true);
 
     if (!clump) {
         std::memcpy(mi, backup.data(), size);
@@ -225,18 +212,14 @@ void* WeaponInfoOf(int model) {
 }
 
 bool BuildWeapon(WeaponVariant& w) {
+    if (!api.SetCurrentTxd) return false;
     uint8_t* mi = static_cast<uint8_t*>(WeaponInfoOf(w.model));
-    if (!mi || !LoadTxdSlot(w.name, w.txd, w.txdSlot)) return false;
+    if (!mi || !LoadDict(w.name, w.txd, w.dict)) return false;
     models::LoadOriginal(w.model);
 
-    size_t size = std::max(layout.weaponInfoSize, kWeaponBackup);
+    size_t size = std::max(layout.weaponInfoSize, WeaponModelInfoSize());
     std::vector<uint8_t> backup(mi, mi + size);
-    Field<int16_t>(mi, kMiTxdIndex) = static_cast<int16_t>(w.txdSlot);
-
-    api.PushCurrentTxd();
-    api.SetCurrentTxd(w.txdSlot);
-    RpClump* clump = models::ReadClump(dl::PathOf(w.dff), false);
-    api.PopCurrentTxd();
+    RpClump* clump = ReadClumpWithTextures(dl::PathOf(w.dff), w.dict, false);
 
     if (!clump) {
         std::memcpy(mi, backup.data(), size);

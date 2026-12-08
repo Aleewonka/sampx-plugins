@@ -10,8 +10,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -153,6 +155,9 @@ bool Fetch(const Job& job) {
     int status = 0;
     std::sscanf(headers.c_str(), "http/%*s %d", &status);
     bool chunked = headers.find("transfer-encoding: chunked") != std::string::npos;
+    long long expected = -1;
+    if (size_t at = headers.find("\r\ncontent-length:"); at != std::string::npos)
+        expected = std::strtoll(headers.c_str() + at + 17, nullptr, 10);
 
     std::string tmp = job.path + ".part";
     FILE* f = status == 200 && !chunked ? std::fopen(tmp.c_str(), "wb") : nullptr;
@@ -168,15 +173,28 @@ bool Fetch(const Job& job) {
     };
 
     write(head.data() + headerEnd + 4, head.size() - headerEnd - 4);
-    while (ok) {
+    bool cut = false;
+    while (ok && !(expected >= 0 && total >= static_cast<unsigned long long>(expected))) {
         ssize_t n = recv(fd, buf, sizeof(buf), 0);
-        if (n <= 0) break;
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            cut = n < 0;
+            break;
+        }
         write(buf, static_cast<size_t>(n));
     }
     if (f) std::fclose(f);
     close(fd);
 
+    if (ok && (cut || (expected >= 0 && total != static_cast<unsigned long long>(expected)))) {
+        Log("download %s cut short (%u of %lld bytes)", job.name.c_str(), static_cast<unsigned>(total), expected);
+        ok = false;
+    }
     if (ok && job.size && total != job.size) ok = false;
+    if (ok && !AssetFileComplete(tmp, job.name)) {
+        Log("download %s is incomplete (%u bytes)", job.name.c_str(), static_cast<unsigned>(total));
+        ok = false;
+    }
     if (ok) ok = std::rename(tmp.c_str(), job.path.c_str()) == 0;
     if (!ok) std::remove(tmp.c_str());
     Log("download %s (%u bytes, http %d) %s", job.name.c_str(), static_cast<unsigned>(total), status, ok ? "ok" : "failed");
@@ -268,15 +286,24 @@ void Declare(const std::string& name, const std::string& version, size_t size) {
     asset.size = size;
     asset.path = CacheDir() + "/" + version + "_" + name;
 
-    if (FileExistsWithSize(asset.path, size)) {
+    bool cached = FileExistsWithSize(asset.path, size);
+    if (cached && !size && !AssetFileComplete(asset.path, name)) {
+        Log("%s in the cache is incomplete, downloading it again", name.c_str());
+        std::remove(asset.path.c_str());
+        cached = false;
+    }
+
+    if (cached) {
         asset.state = State::Ready;
         g_assets[name] = asset;
+        net::Send("file|" + name + "|1");
         FlushWaiters();
         return;
     }
     if (g_baseUrl.empty()) {
         asset.state = State::Failed;
         g_assets[name] = asset;
+        net::Send("file|" + name + "|0");
         return;
     }
     g_assets[name] = asset;

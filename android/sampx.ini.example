@@ -21,5 +21,9 @@ far_count = 15
 [gta]
 matrix_pos = 48
 vehicle_info_size = 0
-weapon_info_size = 40
+weapon_info_size = 0
 audio_settings_size = 36
+entity_model_offset = 0
+
+[debug]
+dump_libs = 0
