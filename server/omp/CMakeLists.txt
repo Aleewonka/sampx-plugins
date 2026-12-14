@@ -106,6 +106,8 @@ endif()
 
 target_link_libraries(sampx_omp PRIVATE OMP-SDK)
 
+target_compile_definitions(sampx_omp PRIVATE HAVE_STDINT_H=1)
+
 if(WIN32)
     target_compile_definitions(sampx_omp PRIVATE
         WIN32_LEAN_AND_MEAN
@@ -118,7 +120,6 @@ endif()
 if(MSVC)
     target_compile_options(sampx_omp PRIVATE /MP /permissive- /Zc:__cplusplus /W3)
 else()
-    target_compile_definitions(sampx_omp PRIVATE HAVE_STDINT_H=1)
     set_target_properties(sampx_omp PROPERTIES CXX_VISIBILITY_PRESET hidden)
     target_compile_options(sampx_omp PRIVATE -Wall -Wextra -Wno-unused-parameter)
     find_package(Threads REQUIRED)
