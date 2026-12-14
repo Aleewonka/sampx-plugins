@@ -180,12 +180,14 @@ void Declare(const std::string& name, const std::string& version, size_t size) {
     if (FileExistsWithSize(asset.path, size)) {
         asset.state = State::Ready;
         g_assets[name] = asset;
+        net::Send("file|" + name + "|1");
         FlushWaiters();
         return;
     }
     if (g_baseUrl.empty()) {
         asset.state = State::Failed;
         g_assets[name] = asset;
+        net::Send("file|" + name + "|0");
         return;
     }
     g_assets[name] = asset;

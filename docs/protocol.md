@@ -13,6 +13,8 @@ reaches `OnPlayerCommandText`.
 | Command | Arguments |
 |---------|-----------|
 | `ack` | protocol, asset url |
+| `me` | player id (sent to Android clients after `ack`) |
+| `ent` | entity hints for Android (`p,id,veh,x,y,z` / `v,id,model,x,y,z,engine` / `o,id,0,x,y,z`) |
 | `file` | name, version, size |
 | `model` | ped/veh/obj, carrier id, dff, txd |
 | `vvar` / `vset` | name, model, dff, txd / vehicle id, name |

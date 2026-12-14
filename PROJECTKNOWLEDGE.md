@@ -9,7 +9,7 @@
 **sampx** (`sampx-plugins`) is a runtime asset-streaming and modding framework for **SA-MP 0.3.7-R1**, **SA-MP 0.3.DL-R1**, and **GTA SA Android (AML, experimental)**. Servers stream custom skins, vehicles (global & per-vehicle variants), weapon models/skins, objects, collisions, animations (`.ifp`), audio (`.wav`/`.mp3`/`.ogg`), `timecyc.dat`, particle FX, post-FX, camera shake, and a native 2D UI layer to clients with `sampx.asi` / `libsampx.so` installed, while vanilla clients fall back seamlessly.
 
 - **PC Client (`client/`):** C++23, CMake 3.20+, MSVC (`Win32` / x86, Release-only, `/MT`), `plugin-sdk` (GTA SA 1.0 US + RenderWare + BASS), `SAMP-API` (fetched via CMake `FetchContent`), `SafetyHook` + `Zydis`, `WinINet`. Output: `sampx.asi`.
-- **Android Client (`android/`):** C++17, CMake 3.20+, Android NDK r21+ (`armeabi-v7a`, `android-21`, Ninja), `AndroidModLoader` (AML), POSIX sockets / `dlopen`/`dlsym`. Output: `libsampx.so`.
+- **Android Client (`android/`):** C++17, CMake 3.20+, Android NDK r21+ (`armeabi-v7a` / `arm64-v8a`, Ninja), `AndroidModLoader` (AML, `libsampx.so`) or ReSAMP AL Loader (`SAMPX_RESAMP=ON`, `libsampx_resamp.so` + `android/resamp/sampx.lua`), POSIX sockets / `dlopen`/`dlsym`.
 - **open.mp Server Component (`server/omp/`):** C++17, CMake 3.20+, `open.mp-sdk` + `pawn` AMX + `pawn-natives` (auto-detected locally in `references/` or fetched via `FetchContent`), Winsock2 / POSIX sockets. Output: `sampx.dll` / `sampx.so` (x86). Replaces `Pawn.RakNet` + `sampx_http` on open.mp servers while preserving `#SX:` / `/sx` wire protocol parity.
 - **Legacy HTTP Asset Server Plugin (`server/sampx_http/`):** C++17, Winsock2 (`ws2_32.lib` on Windows) / POSIX sockets (`-m32 -lpthread` on Linux). Output: `sampx_http.dll` / `sampx_http.so`.
 - **Server Scripting (`pawn/` & `examples/`):** Pawn (`sampx.inc` dual-mode: native bindings under `_INC_open_mp` / `SAMPX_OMP`, legacy `Pawn.RakNet` stock implementation otherwise).
@@ -41,29 +41,35 @@ sampx-plugins/
 │       ├── ui.*             # Native 1080p-dp CSprite2d/CFont UI (panel/text/sprite/button/bar, tweens, clicks)
 │       ├── window.*         # Window/input state helpers for cursor & click handling
 │       └── util.*           # String/arg parsing, IsSafeName, HasAllowedExtension, CacheDir, logging
-├── android/                 # Experimental AML mod (libsampx.so, armeabi-v7a)
-│   ├── CMakeLists.txt       # Android NDK C++17 build using AML_DIR
+├── android/                 # Experimental AML / ReSAMP mod (libsampx.so / libsampx_resamp.so)
+│   ├── CMakeLists.txt       # Android NDK C++17 build (AML_DIR or SAMPX_RESAMP=ON)
 │   ├── sampx.ini.example    # Config template for libsamp.so chat/send offsets/symbols
+│   ├── resamp/
+│   │   └── sampx.lua        # AL Loader Lua bridge for ReSAMP (arm64-v8a)
 │   └── src/
 │       ├── main.cpp         # OnModLoad(), libGTASA.so GameProcess hook, Tick()
 │       ├── aml.*            # AML interface wrapper (Hook, log, config)
 │       ├── gta.*            # Runtime dlsym resolution of libGTASA.so symbols & model info offsets
 │       ├── samp_bridge.*    # Configurable libsamp.so chat/send-command hook bridge (via sampx.ini)
+│       ├── resa*            # ReSAMP platform, inline hook, bridge, and FFI entrypoints
 │       ├── protocol.*       # #SX: / /sx protocol (android caps subset)
 │       ├── downloader.*     # HTTP-only asset downloader (no HTTPS)
 │       ├── models.*         # Global skin/vehicle/weapon/object replacement
+│       ├── variants.*       # Per-vehicle variants & per-player weapon skins (Android)
+│       ├── sound.*          # BASS / AML audio playback, weapon & engine sound swaps (Android)
+│       ├── entities.*       # Pool-to-SA-MP entity matching from server me|/ent| hints
 │       ├── timecyc.*        # Timecyc override
-│       ├── effects.*        # World particle FX, post-FX flags, camera shake
+│       ├── effects.*        # World/attached particle FX, post-FX flags, camera shake
 │       └── util.*           # Android logging (sampx.log + logcat SAMPX) & parsing
 ├── server/
 │   ├── omp/                 # Native open.mp component (sampx.dll / sampx.so)
 │   │   ├── CMakeLists.txt   # Cross-platform C++17 build (local refs or FetchContent)
 │   │   └── src/
 │   │       ├── main.cpp     # COMPONENT_ENTRY_POINT()
-│   │       ├── component.*  # SampXComponent (IComponent, config.json, events, Pawn callbacks)
-│   │       ├── protocol.*   # SessionManager, #SX: chunking, /sx parser, SyncPlayer, state store
+│   │       ├── component.*  # SampXComponent (IComponent, config.json, events, stream/tick hints, Pawn callbacks)
+│   │       ├── protocol.*   # SessionManager, #SX: chunking, /sx parser, SyncPlayer, Android entity hints, state store
 │   │       ├── http_server.*# Embedded HTTP/1.1 static asset server (WinSock2 / POSIX)
-│   │       ├── natives.*    # 51 PAWN_NATIVE SX_* bindings
+│   │       ├── natives.*    # 56 PAWN_NATIVE SX_* bindings
 │   │       └── version.hpp.in
 │   └── sampx_http/          # Legacy SA-MP plugin serving assets on game TCP port
 │       ├── sampx_http.cpp   # Multi-threaded TCP HTTP/1.1 GET/HEAD static file server

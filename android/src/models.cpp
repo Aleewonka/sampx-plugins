@@ -18,9 +18,6 @@ namespace {
 
 using namespace sx::gta;
 
-constexpr int kRwStreamFile = 2;
-constexpr int kRwStreamRead = 1;
-constexpr unsigned kRwClumpChunk = 0x10;
 constexpr unsigned char kRpAtomicType = 1;
 constexpr int kGameRequired = 0x2;
 constexpr int kKeepInMemory = 0x8;
@@ -40,8 +37,9 @@ struct Replacement {
     bool assetsReady = false;
     bool applied = false;
     bool wantRestore = false;
-    short originalTxd = -1;
-    int txdSlot = -1;
+    RwTexDictionary* dict = nullptr;
+    int attempts = 0;
+    bool loggedWait = false;
 };
 
 std::unordered_map<int, Replacement> g_replacements;
@@ -56,7 +54,7 @@ int EnsureTxdSlot(int model) {
     char name[24];
     std::snprintf(name, sizeof(name), "sx_%d", model);
     int slot = api.FindTxdSlot(name);
-    if (slot == -1) slot = api.AddTxdSlot(name);
+    if (slot == -1) slot = AddTxdSlot(name);
     return slot;
 }
 
@@ -75,7 +73,7 @@ void* LoadColFile(const std::string& path) {
     void* col = std::calloc(1, kColModelAlloc);
     api.ColModelCtor(col);
     bool ok = true;
-    if (!std::memcmp(data.data(), "COLL", 4) && api.LoadCol1) api.LoadCol1(body, col);
+    if (!std::memcmp(data.data(), "COLL", 4) && api.LoadCol1) api.LoadCol1(body, col, name);
     else if (!std::memcmp(data.data(), "COL2", 4) && api.LoadCol2) api.LoadCol2(body, bodySize, col, name);
     else if (!std::memcmp(data.data(), "COL3", 4) && api.LoadCol3) api.LoadCol3(body, bodySize, col, name);
     else if (!std::memcmp(data.data(), "COL4", 4) && api.LoadCol4) api.LoadCol4(body, bodySize, col, name);
@@ -92,22 +90,28 @@ RpAtomic* FirstAtomicCb(RpAtomic* atomic, void* data) {
     return nullptr;
 }
 
-RpClump* ReadClump(const std::string& path, bool vehicle) {
-    RwStream* stream = api.RwStreamOpen(kRwStreamFile, kRwStreamRead, path.c_str());
-    if (!stream) return nullptr;
-    if (vehicle) api.UseCommonVehicleTxd();
-    RpClump* clump = nullptr;
-    if (api.RwStreamFindChunk(stream, kRwClumpChunk, nullptr, nullptr)) clump = api.RpClumpStreamRead(stream);
-    if (vehicle) api.StopCommonVehicleTxd();
-    api.RwStreamClose(stream, nullptr);
-    return clump;
-}
-
 void DeleteRwObject(Kind kind, void* mi, bool atomic) {
     if (atomic) api.AtomicDeleteRwObject(mi);
     else if (kind == Kind::Vehicle && api.VehicleDeleteRwObject) api.VehicleDeleteRwObject(mi);
     else if (kind == Kind::Ped && api.PedDeleteRwObject) api.PedDeleteRwObject(mi);
     else api.ClumpDeleteRwObject(mi);
+}
+
+void SetVehicleClump(void* mi, RpClump* clump, void* col) {
+    auto& flags = Field<uint16_t>(mi, kMiFlags);
+    uint16_t streamed = flags & kMiColStreamedWithModel;
+    if (!col) flags &= static_cast<uint16_t>(~kMiColStreamedWithModel);
+    DeleteRwObject(Kind::Vehicle, mi, false);
+    if (col) {
+        if (api.SetColModel) {
+            api.SetColModel(mi, col, true);
+        } else {
+            Field<void*>(mi, kMiColModel) = col;
+            flags |= kMiOwnsColModel;
+        }
+    }
+    flags |= streamed;
+    api.VehicleSetClump(mi, clump);
 }
 
 void SetClump(Kind kind, void* mi, RpClump* clump) {
@@ -119,41 +123,40 @@ void SetClump(Kind kind, void* mi, RpClump* clump) {
     }
 }
 
-bool LoadOriginal(int model) {
-    void* mi = ModelInfo(model);
-    if (!mi) return false;
-    if (Field<void*>(mi, kMiRwObject)) return true;
-    api.RequestModel(model, kGameRequired | kKeepInMemory);
-    api.LoadAllRequestedModels(false);
-    return Field<void*>(mi, kMiRwObject) != nullptr;
-}
-
 bool Apply(Replacement& r) {
     void* mi = ModelInfo(r.model);
-    if (!mi || !LoadOriginal(r.model)) return false;
+    if (!mi) {
+        Log("model %d: no model info", r.model);
+        return false;
+    }
+    Log("model %d: loading original model", r.model);
+    if (!LoadOriginal(r.model)) {
+        Log("model %d: original model did not load", r.model);
+        return false;
+    }
 
     auto* rw = Field<unsigned char*>(mi, kMiRwObject);
     bool atomic = r.kind == Kind::Object && rw && rw[0] == kRpAtomicType;
 
-    int slot = r.txdSlot >= 0 ? r.txdSlot : EnsureTxdSlot(r.model);
-    if (slot < 0) return false;
-    if (r.txdSlot < 0) {
-        if (!api.LoadTxd(slot, dl::PathOf(r.txd).c_str())) {
+    if (!r.dict) {
+        Log("model %d: reading txd", r.model);
+        r.dict = ReadTexDictionary(dl::PathOf(r.txd));
+        if (!r.dict) {
             Log("txd load failed: %s", r.txd.c_str());
             return false;
         }
-        api.TxdAddRef(slot);
-        r.txdSlot = slot;
     }
 
-    if (r.originalTxd < 0) r.originalTxd = Field<int16_t>(mi, kMiTxdIndex);
-    DeleteRwObject(r.kind, mi, atomic);
-    Field<int16_t>(mi, kMiTxdIndex) = static_cast<int16_t>(slot);
-
-    api.PushCurrentTxd();
-    api.SetCurrentTxd(slot);
-    RpClump* clump = ReadClump(dl::PathOf(r.dff), r.kind == Kind::Vehicle);
-    api.PopCurrentTxd();
+    Log("model %d: reading dff", r.model);
+    bool vehicle = r.kind == Kind::Vehicle;
+    bool takeCol = vehicle && (Field<uint16_t>(mi, kMiFlags) & kMiColStreamedWithModel);
+    void* dffCol = nullptr;
+    RpClump* clump = ReadClumpWithTextures(dl::PathOf(r.dff), r.dict, vehicle, takeCol ? &dffCol : nullptr);
+    Log("model %d: dff read %s%s", r.model, clump ? "ok" : "failed", dffCol ? ", with its own collision" : "");
+    if (!clump) {
+        Log("dff load failed: %s", r.dff.c_str());
+        return false;
+    }
 
     RpAtomic* single = nullptr;
     if (clump && atomic) {
@@ -168,14 +171,18 @@ bool Apply(Replacement& r) {
     }
 
     if (!clump && !single) {
-        Log("dff load failed: %s", r.dff.c_str());
-        Field<int16_t>(mi, kMiTxdIndex) = r.originalTxd;
-        api.RemoveModel(r.model);
+        Log("dff load failed: %s (no atomic)", r.dff.c_str());
         return false;
     }
 
-    if (atomic) api.AtomicSetAtomic(mi, single);
-    else SetClump(r.kind, mi, clump);
+    Log("model %d: setting clump", r.model);
+    if (vehicle) {
+        SetVehicleClump(mi, clump, dffCol);
+    } else {
+        DeleteRwObject(r.kind, mi, atomic);
+        if (atomic) api.AtomicSetAtomic(mi, single);
+        else SetClump(r.kind, mi, clump);
+    }
 
     if (r.kind == Kind::Object && !r.col.empty() && !r.colReplaced) {
         if (void* col = LoadColFile(dl::PathOf(r.col))) {
@@ -205,12 +212,11 @@ void Restore(Replacement& r) {
         if (r.originalDrawDistance >= 0.0f) Field<float>(mi, kMiDrawDistance) = r.originalDrawDistance;
         auto* rw = Field<unsigned char*>(mi, kMiRwObject);
         DeleteRwObject(r.kind, mi, rw && rw[0] == kRpAtomicType);
-        if (r.originalTxd >= 0) Field<int16_t>(mi, kMiTxdIndex) = r.originalTxd;
         api.RemoveModel(r.model);
     }
-    if (r.txdSlot >= 0) api.TxdRemoveRef(r.txdSlot);
+    if (r.dict && api.TexDictDestroy) api.TexDictDestroy(r.dict);
+    r.dict = nullptr;
     r.applied = false;
-    r.txdSlot = -1;
 }
 
 void Reset() {
@@ -235,6 +241,19 @@ Kind ParseKind(const std::string& s) {
 
 }
 
+RpClump* ReadClump(const std::string& path, bool vehicle) {
+    return ReadClumpWithTextures(path, nullptr, vehicle);
+}
+
+bool LoadOriginal(int model) {
+    void* mi = ModelInfo(model);
+    if (!mi) return false;
+    if (Field<void*>(mi, kMiRwObject)) return true;
+    api.RequestModel(model, kGameRequired | kKeepInMemory);
+    api.LoadAllRequestedModels(false);
+    return Field<void*>(mi, kMiRwObject) != nullptr;
+}
+
 void Init() {
     net::On("model", [](const Args& a) {
         int model = ToInt(Arg(a, 1), -1);
@@ -249,6 +268,8 @@ void Init() {
         r.drawDistance = ToFloat(Arg(a, 5), 0.0f);
         r.wantRestore = false;
         r.assetsReady = false;
+        r.attempts = 0;
+        r.loggedWait = false;
         std::vector<std::string> files{r.dff, r.txd};
         if (!r.col.empty()) files.push_back(r.col);
         dl::WhenReady(files, [model] {
@@ -288,9 +309,22 @@ void Process() {
                 it = g_replacements.erase(it);
                 continue;
             }
-        } else if (!r.applied && r.assetsReady && !ModelInUse(r.model)) {
-            r.assetsReady = false;
-            Apply(r);
+        } else if (!r.applied && r.assetsReady) {
+            if (ModelInUse(r.model)) {
+                if (!r.loggedWait) {
+                    r.loggedWait = true;
+                    Log("model %d waiting, still in use (refs %d)", r.model, Field<int16_t>(ModelInfo(r.model), kMiRefCount));
+                }
+            } else {
+                static bool copied = false;
+                if (!copied && (copied = true)) DumpLibraryOnce("libGTASA.so");
+                Log("model %d: applying %s / %s", r.model, r.dff.c_str(), r.txd.c_str());
+                if (!Apply(r) && ++r.attempts >= 3) {
+                    r.assetsReady = false;
+                    Log("model %d: giving up after %d attempts", r.model, r.attempts);
+                }
+                break;
+            }
         }
         ++it;
     }

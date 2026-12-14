@@ -50,6 +50,11 @@ native SX_AddVehicleVariant(const name[], basemodelid, const dff[], const txd[])
 native SX_SetVehicleVariant(vehicleid, const name[]);
 native SX_ResetVehicleVariant(vehicleid);
 native SX_CreateVehicleVariant(const name[], modelid, Float:x, Float:y, Float:z, Float:angle, color1, color2, respawn_delay, addsiren = 0);
+native SX_AddCustomVehicle(customid, basemodelid, const dff[], const txd[]);
+native SX_CreateCustomVehicle(customid, Float:x, Float:y, Float:z, Float:angle, color1, color2, respawn_delay, addsiren = 0);
+native SX_SetVehicleCustomModel(vehicleid, customid);
+native SX_GetVehicleCustomModel(vehicleid);
+native SX_GetVehicleModelEx(vehicleid);
 native SX_FindWeaponSkin(const name[]);
 native SX_AddWeaponSkin(const name[], weaponmodelid, const dff[], const txd[]);
 native SX_SetPlayerWeaponSkin(playerid, const name[]);
@@ -78,10 +83,18 @@ native SX_UIFade(playerid, id, Float:alpha, ms);
 native SX_UIClear(playerid);
 native SX_UICursor(playerid, bool:toggle);
 
+stock SX_ProcessCommand(playerid, const cmdtext[])
+{
+    #pragma unused playerid, cmdtext
+    return 0;
+}
+
 #else
 
-#if !defined _pawnraknet_included && !defined PAWNRAKNET_INCLUDE_VERSION
-    #error sampx.inc requires Pawn.RakNet to be included first
+#if !defined SX_NO_RAKNET
+    #if !defined _pawnraknet_included && !defined PAWNRAKNET_INCLUDE_VERSION
+        #error sampx.inc requires Pawn.RakNet to be included first, or define SX_NO_RAKNET
+    #endif
 #endif
 
 #define SX_CHUNK                120
@@ -104,6 +117,18 @@ native SX_UICursor(playerid, bool:toggle);
 #endif
 #if !defined SX_MAX_IFP
     #define SX_MAX_IFP          32
+#endif
+#if !defined SX_MAX_TRACK
+    #define SX_MAX_TRACK        16
+#endif
+#if !defined SX_MAX_HINTS
+    #define SX_MAX_HINTS        16
+#endif
+#if !defined SX_HINT_INTERVAL
+    #define SX_HINT_INTERVAL    500
+#endif
+#if !defined SX_HINT_FULL_EVERY
+    #define SX_HINT_FULL_EVERY  6
 #endif
 
 const SX_RPC_SERVER_COMMAND = 50;
@@ -139,6 +164,13 @@ enum E_SX_WEAPON_SKIN {
     sxWeaponSkinTxd[64]
 }
 
+enum E_SX_TRACK {
+    sxTrackHandle,
+    sxTrackType,
+    sxTrackTarget,
+    sxTrackExpire
+}
+
 enum E_SX_SOUND {
     sxSoundKind,
     sxSoundId,
@@ -163,8 +195,16 @@ static
     gSX_Ifp[SX_MAX_IFP][64],
     gSX_IfpCount,
     bool:gSX_Active[MAX_PLAYERS],
-    gSX_Client[MAX_PLAYERS];
+    gSX_Client[MAX_PLAYERS],
+    gSX_Track[MAX_PLAYERS][SX_MAX_TRACK][E_SX_TRACK],
+    Float:gSX_HintVeh[MAX_VEHICLES][4],
+    Float:gSX_HintPed[MAX_PLAYERS][3],
+    bool:gSX_HintVehMoved[MAX_VEHICLES],
+    bool:gSX_HintPedMoved[MAX_PLAYERS],
+    gSX_HintCycle,
+    gSX_HintTimer;
 
+forward SX_HintTick();
 stock SX_Send(playerid, const line[])
 {
     if (!gSX_Active[playerid]) return 0;
@@ -185,6 +225,195 @@ stock SX_SendAll(const line[])
     for (new i = 0; i < MAX_PLAYERS; i++) {
         if (gSX_Active[i]) SX_Send(i, line);
     }
+}
+
+static stock SX_TrackAdd(playerid, handle, type, target, duration)
+{
+    if (gSX_Client[playerid] != SX_CLIENT_ANDROID || type == SX_ATTACH_WORLD) return;
+    new now = GetTickCount(), slot = -1, oldest = 0;
+    for (new i = 0; i < SX_MAX_TRACK; i++) {
+        if (gSX_Track[playerid][i][sxTrackType] == SX_ATTACH_WORLD || gSX_Track[playerid][i][sxTrackHandle] == handle) {
+            slot = i;
+            break;
+        }
+        if (gSX_Track[playerid][i][sxTrackExpire] && gSX_Track[playerid][i][sxTrackExpire] - now < gSX_Track[playerid][oldest][sxTrackExpire] - now) oldest = i;
+    }
+    if (slot == -1) slot = oldest;
+    gSX_Track[playerid][slot][sxTrackHandle] = handle;
+    gSX_Track[playerid][slot][sxTrackType] = type;
+    gSX_Track[playerid][slot][sxTrackTarget] = target;
+    gSX_Track[playerid][slot][sxTrackExpire] = (duration > 0) ? (now + duration) : 0;
+}
+
+static stock SX_TrackRemove(playerid, handle)
+{
+    for (new i = 0; i < SX_MAX_TRACK; i++) {
+        if (gSX_Track[playerid][i][sxTrackHandle] == handle) gSX_Track[playerid][i][sxTrackType] = SX_ATTACH_WORLD;
+    }
+}
+
+static stock SX_TrackClear(playerid)
+{
+    for (new i = 0; i < SX_MAX_TRACK; i++) gSX_Track[playerid][i][sxTrackType] = SX_ATTACH_WORLD;
+}
+
+static stock bool:SX_IsTracked(playerid, type, target)
+{
+    new now = GetTickCount();
+    for (new i = 0; i < SX_MAX_TRACK; i++) {
+        if (gSX_Track[playerid][i][sxTrackType] != type || gSX_Track[playerid][i][sxTrackTarget] != target) continue;
+        if (gSX_Track[playerid][i][sxTrackExpire] && now - gSX_Track[playerid][i][sxTrackExpire] > 0) {
+            gSX_Track[playerid][i][sxTrackType] = SX_ATTACH_WORLD;
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+static stock bool:SX_PlayerHasSkins(playerid)
+{
+    for (new i = 0; i < gSX_WeaponSkinCount; i++) {
+        if (gSX_PlayerWeaponSkin[playerid][i]) return true;
+    }
+    return false;
+}
+
+static stock bool:SX_HasEngineSound(modelid)
+{
+    for (new i = 0; i < gSX_SoundCount; i++) {
+        if (gSX_Sounds[i][sxSoundKind] == 2 && gSX_Sounds[i][sxSoundId] == modelid) return true;
+    }
+    return false;
+}
+
+static stock bool:SX_WantsPedHint(playerid, p)
+{
+    if (!IsPlayerConnected(p)) return false;
+    if (!SX_PlayerHasSkins(p) && !SX_IsTracked(playerid, SX_ATTACH_PLAYER, p)) return false;
+    return p == playerid || IsPlayerStreamedIn(p, playerid);
+}
+
+static stock bool:SX_WantsVehHint(playerid, v)
+{
+    new model = GetVehicleModel(v);
+    if (!model) return false;
+    if (!gSX_VehicleVariant[v] && !SX_HasEngineSound(model) && !SX_IsTracked(playerid, SX_ATTACH_VEHICLE, v)) return false;
+    return bool:IsVehicleStreamedIn(v, playerid);
+}
+
+static stock SX_PedEntry(p, entry[], size = sizeof entry)
+{
+    new Float:x, Float:y, Float:z;
+    GetPlayerPos(p, x, y, z);
+    format(entry, size, "|p,%d,%d,%.0f,%.0f,%.0f", p, GetPlayerVehicleID(p), x, y, z);
+}
+
+static stock SX_VehEntry(v, entry[], size = sizeof entry)
+{
+    new Float:x, Float:y, Float:z, engine, lights, alarm, doors, bonnet, boot, objective;
+    GetVehiclePos(v, x, y, z);
+    GetVehicleParamsEx(v, engine, lights, alarm, doors, bonnet, boot, objective);
+    format(entry, size, "|v,%d,%d,%.0f,%.0f,%.0f,%d", v, GetVehicleModel(v), x, y, z, engine != 0);
+}
+
+static stock SX_SendHints(playerid, bool:full)
+{
+    new line[SX_LINE], entry[48], count = 0, Float:x, Float:y, Float:z;
+    line = "ent";
+    for (new p = 0; p < MAX_PLAYERS; p++) {
+        if (!full && !gSX_HintPedMoved[p]) continue;
+        if (!SX_WantsPedHint(playerid, p)) continue;
+        SX_PedEntry(p, entry);
+        strcat(line, entry);
+        if (++count >= SX_MAX_HINTS) {
+            SX_Send(playerid, line);
+            line = "ent";
+            count = 0;
+        }
+    }
+    for (new v = 1; v < MAX_VEHICLES; v++) {
+        if (!full && !gSX_HintVehMoved[v]) continue;
+        if (!SX_WantsVehHint(playerid, v)) continue;
+        SX_VehEntry(v, entry);
+        strcat(line, entry);
+        if (++count >= SX_MAX_HINTS) {
+            SX_Send(playerid, line);
+            line = "ent";
+            count = 0;
+        }
+    }
+    for (new i = 0; i < SX_MAX_TRACK && count < SX_MAX_HINTS; i++) {
+        if (gSX_Track[playerid][i][sxTrackType] != SX_ATTACH_OBJECT) continue;
+        new o = gSX_Track[playerid][i][sxTrackTarget];
+        if (!IsValidObject(o)) continue;
+        GetObjectPos(o, x, y, z);
+        format(entry, sizeof entry, "|o,%d,0,%.2f,%.2f,%.2f", o, x, y, z);
+        strcat(line, entry);
+        count++;
+    }
+    if (count) SX_Send(playerid, line);
+}
+
+static stock SX_UpdateMoved()
+{
+    new Float:x, Float:y, Float:z, engine, lights, alarm, doors, bonnet, boot, objective;
+    for (new v = 1; v < MAX_VEHICLES; v++) {
+        gSX_HintVehMoved[v] = false;
+        if (!GetVehicleModel(v)) continue;
+        GetVehiclePos(v, x, y, z);
+        GetVehicleParamsEx(v, engine, lights, alarm, doors, bonnet, boot, objective);
+        if (VectorSize(x - gSX_HintVeh[v][0], y - gSX_HintVeh[v][1], z - gSX_HintVeh[v][2]) > 3.0 || floatround(gSX_HintVeh[v][3]) != ((engine != 0) ? 1 : 0)) {
+            gSX_HintVeh[v][0] = x;
+            gSX_HintVeh[v][1] = y;
+            gSX_HintVeh[v][2] = z;
+            gSX_HintVeh[v][3] = (engine != 0) ? 1.0 : 0.0;
+            gSX_HintVehMoved[v] = true;
+        }
+    }
+    for (new p = 0; p < MAX_PLAYERS; p++) {
+        gSX_HintPedMoved[p] = false;
+        if (!IsPlayerConnected(p)) continue;
+        GetPlayerPos(p, x, y, z);
+        if (VectorSize(x - gSX_HintPed[p][0], y - gSX_HintPed[p][1], z - gSX_HintPed[p][2]) > 3.0) {
+            gSX_HintPed[p][0] = x;
+            gSX_HintPed[p][1] = y;
+            gSX_HintPed[p][2] = z;
+            gSX_HintPedMoved[p] = true;
+        }
+    }
+}
+
+public SX_HintTick()
+{
+    new bool:any = false;
+    for (new i = 0; i < MAX_PLAYERS; i++) {
+        if (gSX_Active[i] && gSX_Client[i] == SX_CLIENT_ANDROID) {
+            any = true;
+            break;
+        }
+    }
+    if (!any) return 1;
+    SX_UpdateMoved();
+    new bool:full = (++gSX_HintCycle % SX_HINT_FULL_EVERY) == 0;
+    for (new i = 0; i < MAX_PLAYERS; i++) {
+        if (gSX_Active[i] && gSX_Client[i] == SX_CLIENT_ANDROID) SX_SendHints(i, full);
+    }
+    return 1;
+}
+
+static stock SX_HintOne(forplayerid, type, id)
+{
+    if (!(0 <= forplayerid < MAX_PLAYERS) || !gSX_Active[forplayerid] || gSX_Client[forplayerid] != SX_CLIENT_ANDROID) return;
+    new line[64] = "ent";
+    if (type == SX_ATTACH_VEHICLE) {
+        if (!SX_WantsVehHint(forplayerid, id)) return;
+        SX_VehEntry(id, line[3], sizeof line - 3);
+    } else {
+        if (!SX_WantsPedHint(forplayerid, id)) return;
+        SX_PedEntry(id, line[3], sizeof line - 3);
+    }
+    SX_Send(forplayerid, line);
 }
 
 stock bool:SX_IsActive(playerid)
@@ -413,6 +642,44 @@ stock SX_CreateVehicleVariant(const name[], modelid, Float:x, Float:y, Float:z, 
     return vehicleid;
 }
 
+stock SX_AddCustomVehicle(customid, basemodelid, const dff[], const txd[])
+{
+    new name[16];
+    format(name, sizeof name, "cv%d", customid);
+    return SX_AddVehicleVariant(name, basemodelid, dff, txd);
+}
+
+stock SX_CreateCustomVehicle(customid, Float:x, Float:y, Float:z, Float:angle, color1, color2, respawn_delay, addsiren = 0)
+{
+    new name[16];
+    format(name, sizeof name, "cv%d", customid);
+    for (new v = 0; v < gSX_VariantCount; v++) {
+        if (!strcmp(gSX_Variants[v][sxVariantName], name, true)) return SX_CreateVehicleVariant(name, gSX_Variants[v][sxVariantBase], x, y, z, angle, color1, color2, respawn_delay, addsiren);
+    }
+    return INVALID_VEHICLE_ID;
+}
+
+stock SX_SetVehicleCustomModel(vehicleid, customid)
+{
+    new name[16];
+    if (customid > 0) format(name, sizeof name, "cv%d", customid);
+    return SX_SetVehicleVariant(vehicleid, name);
+}
+
+stock SX_GetVehicleCustomModel(vehicleid)
+{
+    if (vehicleid < 0 || vehicleid >= MAX_VEHICLES || !gSX_VehicleVariant[vehicleid]) return 0;
+    new const name[] = "cv";
+    if (strcmp(gSX_Variants[gSX_VehicleVariant[vehicleid] - 1][sxVariantName], name, true, 2) != 0) return 0;
+    return strval(gSX_Variants[gSX_VehicleVariant[vehicleid] - 1][sxVariantName][2]);
+}
+
+stock SX_GetVehicleModelEx(vehicleid)
+{
+    new custom = SX_GetVehicleCustomModel(vehicleid);
+    return custom ? custom : GetVehicleModel(vehicleid);
+}
+
 stock SX_FindWeaponSkin(const name[])
 {
     for (new i = 0; i < gSX_WeaponSkinCount; i++) {
@@ -539,13 +806,16 @@ stock SX_PlaySoundAttached(playerid, handle, const file[], attachtype, targetid,
     static const types[][] = {"w", "p", "v", "o"};
     new line[192];
     format(line, sizeof line, "sfx|%d|%s|%s|%d|%.3f|%.3f|%.3f|%.1f|%.2f|%d", handle, file, types[attachtype & 3], targetid, ox, oy, oz, range, volume, _:loop);
-    return SX_Send(playerid, line);
+    if (!SX_Send(playerid, line)) return 0;
+    SX_TrackAdd(playerid, handle, attachtype & 3, targetid, loop ? 0 : 30000);
+    return 1;
 }
 
 stock SX_StopSound(playerid, handle)
 {
     new line[32];
     format(line, sizeof line, "sfxstop|%d", handle);
+    SX_TrackRemove(playerid, handle);
     return SX_Send(playerid, line);
 }
 
@@ -561,13 +831,16 @@ stock SX_AttachEffect(playerid, handle, const name[], attachtype, targetid, Floa
     static const types[][] = {"w", "p", "v", "o"};
     new line[160];
     format(line, sizeof line, "fx|%d|%s|%s|%d|%.3f|%.3f|%.3f|%d", handle, name, types[attachtype & 3], targetid, ox, oy, oz, duration);
-    return SX_Send(playerid, line);
+    if (!SX_Send(playerid, line)) return 0;
+    SX_TrackAdd(playerid, handle, attachtype & 3, targetid, duration < 0 ? 0 : (duration == 0 ? 5000 : duration));
+    return 1;
 }
 
 stock SX_StopEffect(playerid, handle)
 {
     new line[32];
     format(line, sizeof line, "fxstop|%d", handle);
+    SX_TrackRemove(playerid, handle);
     return SX_Send(playerid, line);
 }
 
@@ -717,7 +990,14 @@ static stock SX_HandleClient(playerid, const text[])
         new line[192];
         format(line, sizeof line, "ack|%d|%s", SX_PROTOCOL, gSX_AssetURL);
         SX_Send(playerid, line);
+        if (gSX_Client[playerid] == SX_CLIENT_ANDROID) {
+            format(line, sizeof line, "me|%d", playerid);
+            SX_Send(playerid, line);
+            SX_TrackClear(playerid);
+            if (!gSX_HintTimer) gSX_HintTimer = SetTimer("SX_HintTick", SX_HINT_INTERVAL, true);
+        }
         SX_SyncPlayer(playerid);
+        if (gSX_Client[playerid] == SX_CLIENT_ANDROID) SX_SendHints(playerid, true);
         if (funcidx("SX_OnPlayerReady") != -1) CallLocalFunction("SX_OnPlayerReady", "ii", playerid, gSX_Client[playerid]);
         return 1;
     }
@@ -741,6 +1021,14 @@ static stock SX_HandleClient(playerid, const text[])
     return 1;
 }
 
+stock SX_ProcessCommand(playerid, const cmdtext[])
+{
+    if (strcmp(cmdtext, "/sx ", false, 4) != 0) return 0;
+    SX_HandleClient(playerid, cmdtext[4]);
+    return 1;
+}
+
+#if !defined SX_NO_RAKNET
 IRPC:SX_RPC_SERVER_COMMAND(playerid, BitStream:bs)
 {
     new len;
@@ -759,6 +1047,7 @@ IRPC:SX_RPC_SERVER_COMMAND(playerid, BitStream:bs)
     SX_HandleClient(playerid, text[4]);
     return 0;
 }
+#endif
 
 public OnPlayerConnect(playerid)
 {
@@ -784,6 +1073,7 @@ public OnPlayerConnect(playerid)
 public OnPlayerDisconnect(playerid, reason)
 {
     SX_ClearPlayerWeaponSkins(playerid);
+    SX_TrackClear(playerid);
     gSX_Active[playerid] = false;
     gSX_Client[playerid] = SX_CLIENT_NONE;
     #if defined SX_OnPlayerDisconnect
@@ -801,6 +1091,46 @@ public OnPlayerDisconnect(playerid, reason)
 #define OnPlayerDisconnect SX_OnPlayerDisconnect
 #if defined SX_OnPlayerDisconnect
     forward SX_OnPlayerDisconnect(playerid, reason);
+#endif
+
+public OnVehicleStreamIn(vehicleid, forplayerid)
+{
+    SX_HintOne(forplayerid, SX_ATTACH_VEHICLE, vehicleid);
+    #if defined SX_OnVehicleStreamIn
+        return SX_OnVehicleStreamIn(vehicleid, forplayerid);
+    #else
+        return 1;
+    #endif
+}
+
+#if defined _ALS_OnVehicleStreamIn
+    #undef OnVehicleStreamIn
+#else
+    #define _ALS_OnVehicleStreamIn
+#endif
+#define OnVehicleStreamIn SX_OnVehicleStreamIn
+#if defined SX_OnVehicleStreamIn
+    forward SX_OnVehicleStreamIn(vehicleid, forplayerid);
+#endif
+
+public OnPlayerStreamIn(playerid, forplayerid)
+{
+    SX_HintOne(forplayerid, SX_ATTACH_PLAYER, playerid);
+    #if defined SX_OnPlayerStreamIn
+        return SX_OnPlayerStreamIn(playerid, forplayerid);
+    #else
+        return 1;
+    #endif
+}
+
+#if defined _ALS_OnPlayerStreamIn
+    #undef OnPlayerStreamIn
+#else
+    #define _ALS_OnPlayerStreamIn
+#endif
+#define OnPlayerStreamIn SX_OnPlayerStreamIn
+#if defined SX_OnPlayerStreamIn
+    forward SX_OnPlayerStreamIn(playerid, forplayerid);
 #endif
 
 #endif

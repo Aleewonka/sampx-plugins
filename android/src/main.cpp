@@ -1,12 +1,15 @@
 #include "aml.h"
 #include "downloader.h"
 #include "effects.h"
+#include "entities.h"
 #include "gta.h"
 #include "models.h"
 #include "protocol.h"
 #include "samp_bridge.h"
+#include "sound.h"
 #include "timecyc.h"
 #include "util.h"
+#include "variants.h"
 
 namespace {
 
@@ -21,8 +24,12 @@ void Tick() {
         sx::models::Init();
         sx::timecyc::Init();
         sx::effects::Init();
+        sx::entities::Init();
+        sx::sound::Init();
+        sx::variants::Init();
         sx::dl::Init();
     }
+    sx::gta::CheckEntityLayout();
     if (!g_sampReady) {
         g_sampReady = sx::samp::Init(&sx::net::FilterChat);
         if (!g_sampReady) return;
@@ -31,6 +38,9 @@ void Tick() {
     sx::dl::Process();
     sx::models::Process();
     sx::effects::Process();
+    sx::entities::Process();
+    sx::sound::Process();
+    sx::variants::Process();
 }
 
 void HookedProcess() {
@@ -41,7 +51,7 @@ void HookedProcess() {
 }
 
 extern "C" void OnModLoad() {
-    sx::Log("sampx android loaded");
+    sx::Log("sampx android loaded (build " __DATE__ " " __TIME__ ")");
     if (!sx::gta::Init()) {
         sx::Log("libGTASA.so not found, sampx disabled");
         return;

@@ -19,7 +19,9 @@ class SampXComponent final : public ISampXComponent,
                              public CoreEventHandler,
                              public PawnEventHandler,
                              public PlayerConnectEventHandler,
+                             public PlayerStreamEventHandler,
                              public PlayerTextEventHandler,
+                             public VehicleEventHandler,
                              public PoolEventHandler<IVehicle> {
 public:
     SampXComponent();
@@ -46,7 +48,11 @@ public:
     void onPlayerConnect(IPlayer& player) override;
     void onPlayerDisconnect(IPlayer& player, PeerDisconnectReason reason) override;
 
+    void onPlayerStreamIn(IPlayer& player, IPlayer& forPlayer) override;
+
     bool onPlayerCommandText(IPlayer& player, StringView message) override;
+
+    void onVehicleStreamIn(IVehicle& vehicle, IPlayer& player) override;
 
     void onPoolEntryDestroyed(IVehicle& vehicle) override;
 
@@ -76,6 +82,7 @@ private:
     HttpConfig httpCfg_;
     HttpAssetServer httpServer_;
     SessionManager session_;
+    Microseconds hintElapsed_{0};
 };
 
 } // namespace sx::omp

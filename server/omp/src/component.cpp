@@ -18,6 +18,7 @@ SampXComponent::~SampXComponent() {
     httpServer_.Stop();
 
     if (vehicles_) {
+        vehicles_->getEventDispatcher().removeEventHandler(this);
         vehicles_->getPoolEventDispatcher().removeEventHandler(this);
     }
     if (pawn_) {
@@ -26,6 +27,7 @@ SampXComponent::~SampXComponent() {
     if (core_) {
         core_->getEventDispatcher().removeEventHandler(this);
         core_->getPlayers().getPlayerConnectDispatcher().removeEventHandler(this);
+        core_->getPlayers().getPlayerStreamDispatcher().removeEventHandler(this);
         core_->getPlayers().getPlayerTextDispatcher().removeEventHandler(this);
     }
     if (instance_ == this) {
@@ -105,6 +107,7 @@ void SampXComponent::onLoad(ICore* core) {
     core_ = core;
     core_->getEventDispatcher().addEventHandler(this);
     core_->getPlayers().getPlayerConnectDispatcher().addEventHandler(this);
+    core_->getPlayers().getPlayerStreamDispatcher().addEventHandler(this);
     // Highest priority consumes `/sx ` client protocol messages before Pawn OnPlayerCommandText.
     core_->getPlayers().getPlayerTextDispatcher().addEventHandler(this, EventPriority_Highest);
     setAmxLookups(core_);
@@ -122,6 +125,7 @@ void SampXComponent::onInit(IComponentList* components) {
         pawn_->getEventDispatcher().addEventHandler(this);
     }
     if (vehicles_) {
+        vehicles_->getEventDispatcher().addEventHandler(this);
         vehicles_->getPoolEventDispatcher().addEventHandler(this);
     }
 
@@ -161,13 +165,20 @@ void SampXComponent::free() {
 }
 
 void SampXComponent::reset() {
+    hintElapsed_ = Microseconds{0};
     session_.Reset();
 }
 
-void SampXComponent::onTick(Microseconds, TimePoint) {
+void SampXComponent::onTick(Microseconds elapsed, TimePoint now) {
     httpServer_.FlushLogs([this](const std::string& line) {
         if (core_) core_->printLn("[sampx_http] %s", line.c_str());
     });
+    if (!core_) return;
+    hintElapsed_ += elapsed;
+    if (hintElapsed_ >= Milliseconds(kHintIntervalMs)) {
+        hintElapsed_ = Microseconds{0};
+        session_.TickHints(now, core_->getPlayers(), vehicles_, objects_);
+    }
 }
 
 void SampXComponent::onAmxLoad(IPawnScript& script) {
@@ -184,6 +195,10 @@ void SampXComponent::onPlayerDisconnect(IPlayer& player, PeerDisconnectReason) {
     if (core_) {
         session_.OnPlayerDisconnect(player.getID(), core_->getPlayers());
     }
+}
+
+void SampXComponent::onPlayerStreamIn(IPlayer& player, IPlayer& forPlayer) {
+    session_.SendSinglePedHint(forPlayer, player, Time::now());
 }
 
 bool SampXComponent::onPlayerCommandText(IPlayer& player, StringView message) {
@@ -203,7 +218,11 @@ bool SampXComponent::onPlayerCommandText(IPlayer& player, StringView message) {
     };
 
     std::string_view payload(message.data() + 4, message.size() - 4);
-    return session_.HandleClientCommand(player, core_->getPlayers(), payload, cb);
+    return session_.HandleClientCommand(player, core_->getPlayers(), vehicles_, objects_, payload, cb, Time::now());
+}
+
+void SampXComponent::onVehicleStreamIn(IVehicle& vehicle, IPlayer& player) {
+    session_.SendSingleVehHint(player, vehicle, Time::now());
 }
 
 void SampXComponent::onPoolEntryDestroyed(IVehicle& vehicle) {

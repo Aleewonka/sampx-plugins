@@ -180,6 +180,48 @@ PAWN_NATIVE(SampXNatives, SX_CreateVehicleVariant, int(const std::string& name, 
     return vehicleid;
 }
 
+PAWN_NATIVE(SampXNatives, SX_AddCustomVehicle, int(int customid, int basemodelid, const std::string& dff, const std::string& txd)) {
+    auto* comp = SampXComponent::Instance();
+    if (!comp || !comp->Core()) return -1;
+    const std::string name = "cv" + std::to_string(customid);
+    return comp->Sessions().AddVehicleVariant(comp->Core()->getPlayers(), name, basemodelid, dff, txd);
+}
+
+PAWN_NATIVE(SampXNatives, SX_CreateCustomVehicle, int(int customid, float x, float y, float z, float angle, int color1, int color2, int respawn_delay, int addsiren)) {
+    auto* comp = SampXComponent::Instance();
+    if (!comp || !comp->Core() || !comp->Vehicles()) return INVALID_VEHICLE_ID;
+    const std::string name = "cv" + std::to_string(customid);
+    const int baseModel = comp->Sessions().FindVariantBaseModel(name);
+    if (baseModel == 0) return INVALID_VEHICLE_ID;
+    IVehicle* veh = comp->Vehicles()->create(false, baseModel, Vector3{x, y, z}, angle, color1, color2, Seconds(respawn_delay), addsiren != 0);
+    if (!veh) return INVALID_VEHICLE_ID;
+    const int vehicleid = veh->getID();
+    comp->Sessions().SetVehicleVariant(comp->Core()->getPlayers(), vehicleid, name);
+    return vehicleid;
+}
+
+PAWN_NATIVE(SampXNatives, SX_SetVehicleCustomModel, int(int vehicleid, int customid)) {
+    auto* comp = SampXComponent::Instance();
+    if (!comp || !comp->Core()) return 0;
+    const std::string name = (customid > 0) ? ("cv" + std::to_string(customid)) : "";
+    return comp->Sessions().SetVehicleVariant(comp->Core()->getPlayers(), vehicleid, name);
+}
+
+PAWN_NATIVE(SampXNatives, SX_GetVehicleCustomModel, int(int vehicleid)) {
+    auto* comp = SampXComponent::Instance();
+    return comp ? comp->Sessions().GetVehicleCustomModel(vehicleid) : 0;
+}
+
+PAWN_NATIVE(SampXNatives, SX_GetVehicleModelEx, int(int vehicleid)) {
+    auto* comp = SampXComponent::Instance();
+    if (!comp) return 0;
+    const int custom = comp->Sessions().GetVehicleCustomModel(vehicleid);
+    if (custom > 0) return custom;
+    if (!comp->Vehicles()) return 0;
+    IVehicle* veh = comp->Vehicles()->get(vehicleid);
+    return veh ? veh->getModel() : 0;
+}
+
 PAWN_NATIVE(SampXNatives, SX_FindWeaponSkin, int(const std::string& name)) {
     auto* comp = SampXComponent::Instance();
     return comp ? comp->Sessions().FindWeaponSkin(name) : -1;
@@ -259,7 +301,9 @@ PAWN_NATIVE(SampXNatives, SX_PlaySoundAttached, int(int playerid, int handle, co
     char buf[256];
     std::snprintf(buf, sizeof(buf), "sfx|%d|%s|%s|%d|%.3f|%.3f|%.3f|%.1f|%.2f|%d",
                   handle, file.c_str(), AttachTypeStr(attachtype), targetid, ox, oy, oz, range, volume, loop ? 1 : 0);
-    return comp->Sessions().Send(GetPlayer(comp, playerid), buf);
+    if (!comp->Sessions().Send(GetPlayer(comp, playerid), buf)) return 0;
+    comp->Sessions().TrackAdd(playerid, handle, attachtype & 3, targetid, loop ? 0 : 30000, Time::now());
+    return 1;
 }
 
 PAWN_NATIVE(SampXNatives, SX_StopSound, int(int playerid, int handle)) {
@@ -267,6 +311,7 @@ PAWN_NATIVE(SampXNatives, SX_StopSound, int(int playerid, int handle)) {
     if (!comp) return 0;
     char buf[48];
     std::snprintf(buf, sizeof(buf), "sfxstop|%d", handle);
+    comp->Sessions().TrackRemove(playerid, handle);
     return comp->Sessions().Send(GetPlayer(comp, playerid), buf);
 }
 
@@ -284,7 +329,10 @@ PAWN_NATIVE(SampXNatives, SX_AttachEffect, int(int playerid, int handle, const s
     char buf[192];
     std::snprintf(buf, sizeof(buf), "fx|%d|%s|%s|%d|%.3f|%.3f|%.3f|%d",
                   handle, name.c_str(), AttachTypeStr(attachtype), targetid, ox, oy, oz, duration);
-    return comp->Sessions().Send(GetPlayer(comp, playerid), buf);
+    if (!comp->Sessions().Send(GetPlayer(comp, playerid), buf)) return 0;
+    const int trackMs = (duration < 0) ? 0 : ((duration == 0) ? 5000 : duration);
+    comp->Sessions().TrackAdd(playerid, handle, attachtype & 3, targetid, trackMs, Time::now());
+    return 1;
 }
 
 PAWN_NATIVE(SampXNatives, SX_StopEffect, int(int playerid, int handle)) {
@@ -292,6 +340,7 @@ PAWN_NATIVE(SampXNatives, SX_StopEffect, int(int playerid, int handle)) {
     if (!comp) return 0;
     char buf[48];
     std::snprintf(buf, sizeof(buf), "fxstop|%d", handle);
+    comp->Sessions().TrackRemove(playerid, handle);
     return comp->Sessions().Send(GetPlayer(comp, playerid), buf);
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Server/Components/Objects/objects.hpp>
+#include <Server/Components/Vehicles/vehicles.hpp>
 #include <player.hpp>
 
 #include <cstdint>
@@ -7,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -14,6 +17,10 @@ namespace sx::omp {
 
 constexpr int kProtocolVersion = 1;
 constexpr size_t kProtocolChunk = 120;
+constexpr size_t kMaxTrack = 16;
+constexpr int kMaxHints = 16;
+constexpr int kHintIntervalMs = 500;
+constexpr int kHintFullEvery = 6;
 
 enum ClientType : int {
     kClientNone = 0,
@@ -71,6 +78,25 @@ struct PlayerSession {
     int clientType = kClientNone;
 };
 
+struct TrackEntry {
+    int handle = 0;
+    int type = 0;
+    int target = 0;
+    TimePoint expire{};
+    bool hasExpire = false;
+};
+
+struct HintVehState {
+    Vector3 pos{};
+    int engine = -1;
+    bool valid = false;
+};
+
+struct HintPedState {
+    Vector3 pos{};
+    bool valid = false;
+};
+
 struct ProtocolCallbacks {
     std::function<void(int playerid, int clientType)> onPlayerReady;
     std::function<void(int playerid, int elementId)> onPlayerUIClick;
@@ -93,7 +119,17 @@ public:
     int Send(IPlayer* player, std::string_view line) const;
     void SendAll(IPlayerPool& players, std::string_view line) const;
 
-    bool HandleClientCommand(IPlayer& player, IPlayerPool& players, std::string_view payload, const ProtocolCallbacks& cb);
+    bool HandleClientCommand(IPlayer& player, IPlayerPool& players, IVehiclesComponent* vehicles,
+                             IObjectsComponent* objects, std::string_view payload,
+                             const ProtocolCallbacks& cb, TimePoint now);
+
+    void TrackAdd(int playerid, int handle, int type, int target, int durationMs, TimePoint now);
+    void TrackRemove(int playerid, int handle);
+    void TrackClear(int playerid);
+
+    void TickHints(TimePoint now, IPlayerPool& players, IVehiclesComponent* vehicles, IObjectsComponent* objects);
+    void SendSinglePedHint(IPlayer& viewer, IPlayer& target, TimePoint now);
+    void SendSingleVehHint(IPlayer& viewer, IVehicle& vehicle, TimePoint now);
 
     int AddFile(const std::string& name, const std::string& version = "1", int size = 0);
     int AddModelEntry(int kind, int carrier, const std::string& dff, const std::string& txd,
@@ -107,6 +143,8 @@ public:
 
     int AddVehicleVariant(IPlayerPool& players, const std::string& name, int baseModel, const std::string& dff, const std::string& txd);
     int SetVehicleVariant(IPlayerPool& players, int vehicleid, const std::string& name);
+    int FindVariantBaseModel(const std::string& name) const;
+    int GetVehicleCustomModel(int vehicleid) const;
 
     int FindWeaponSkin(const std::string& name) const;
     int AddWeaponSkin(IPlayerPool& players, const std::string& name, int weaponModel, const std::string& dff, const std::string& txd);
@@ -118,6 +156,15 @@ public:
 
 private:
     void SyncPlayer(IPlayer& player) const;
+    bool IsTracked(int playerid, int type, int target, TimePoint now);
+    bool PlayerHasWeaponSkins(int playerid) const;
+    bool HasEngineSound(int modelid) const;
+    bool WantsPedHint(IPlayer& viewer, IPlayer& target, TimePoint now);
+    bool WantsVehHint(IPlayer& viewer, IVehicle& vehicle, TimePoint now);
+    void SendHintsForPlayer(IPlayer& viewer, IPlayerPool& players, IVehiclesComponent* vehicles,
+                            IObjectsComponent* objects, bool full, TimePoint now,
+                            const std::unordered_set<int>* movedPeds = nullptr,
+                            const std::unordered_set<int>* movedVehs = nullptr);
 
     std::string defaultAssetUrl_;
     std::string assetUrl_;
@@ -134,6 +181,10 @@ private:
     std::unordered_map<int, std::string> vehicleVariants_;
     // playerid -> weaponModel -> skinName
     std::unordered_map<int, std::unordered_map<int, std::string>> playerWeaponSkins_;
+    std::unordered_map<int, std::vector<TrackEntry>> tracked_;
+    std::unordered_map<int, HintVehState> hintVeh_;
+    std::unordered_map<int, HintPedState> hintPed_;
+    int hintCycle_ = 0;
 };
 
 } // namespace sx::omp

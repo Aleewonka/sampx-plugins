@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <system_error>
 
 namespace sx::omp {
 
@@ -300,7 +301,20 @@ void HttpAssetServer::AcceptLoop() {
             continue;
         }
 
-        std::thread(&HttpAssetServer::ClientThread, this, static_cast<SockHandle>(s), ip).detach();
+        try {
+            std::thread(&HttpAssetServer::ClientThread, this, static_cast<SockHandle>(s), ip).detach();
+        } catch (const std::system_error& ex) {
+            CLOSESOCK(s);
+            {
+                std::lock_guard<std::mutex> lk(ipLock_);
+                auto it = perIp_.find(ip);
+                if (it != perIp_.end() && --it->second <= 0) {
+                    perIp_.erase(it);
+                }
+            }
+            --active_;
+            Log("Failed to spawn client thread: %s", ex.what());
+        }
     }
 }
 
