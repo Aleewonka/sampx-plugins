@@ -29,15 +29,6 @@
 
 namespace sx::variants {
 
-namespace {
-
-constexpr uintptr_t kSetupRender = 0x6D64F0;
-constexpr uintptr_t kResetAfterRender = 0x6D0E20;
-constexpr uintptr_t kAddWeaponModel = 0x5E5ED0;
-constexpr size_t kWeaponInfoSize = 0x28;
-constexpr size_t kInfoSize = 0x308;
-constexpr size_t kRwOffset = 0x1C;
-constexpr size_t kPlateOffset = 0x24;
 constexpr size_t kBlockBegin = 0x5C;
 constexpr size_t kBlockEnd = 0x2B0;
 constexpr size_t kColoursBegin = 0x2D2;
@@ -63,6 +54,16 @@ struct Variant {
     int swapDepth = 0;
     Fields fields;
 };
+
+namespace {
+
+constexpr uintptr_t kSetupRender = 0x6D64F0;
+constexpr uintptr_t kResetAfterRender = 0x6D0E20;
+constexpr uintptr_t kAddWeaponModel = 0x5E5ED0;
+constexpr size_t kWeaponInfoSize = 0x28;
+constexpr size_t kInfoSize = 0x308;
+constexpr size_t kRwOffset = 0x1C;
+constexpr size_t kPlateOffset = 0x24;
 
 std::vector<std::unique_ptr<Variant>> g_store;
 std::unordered_map<std::string, Variant*> g_byName;

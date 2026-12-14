@@ -19,12 +19,6 @@
 
 namespace sx::variants {
 
-namespace {
-
-using namespace sx::gta;
-
-constexpr uint8_t kRpClumpType = 2;
-
 struct Variant {
     std::string name;
     int base = -1;
@@ -38,6 +32,12 @@ struct Variant {
     RwTexDictionary* dict = nullptr;
     std::vector<uint8_t> fields;
 };
+
+namespace {
+
+using namespace sx::gta;
+
+constexpr uint8_t kRpClumpType = 2;
 
 struct WeaponVariant {
     std::string name;
