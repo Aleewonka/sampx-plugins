@@ -4,6 +4,7 @@ project(sampx_omp LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5 CACHE STRING "Minimum policy version for legacy subprojects")
 
 set(SAMPX_VERSION_MAJOR 1 CACHE STRING "Major version")
 set(SAMPX_VERSION_MINOR 0 CACHE STRING "Minor version")
@@ -88,8 +89,11 @@ target_include_directories(sampx_omp PRIVATE
     "${_PAWN_NATIVES_PARENT}"
     "${_PAWN_NATIVES_DIR}"
     "${_PAWN_AMX_DIR}/source"
-    $<$<UNIX>:${_PAWN_AMX_DIR}/source/linux>
 )
+
+if(UNIX)
+    target_include_directories(sampx_omp PRIVATE "${_PAWN_AMX_DIR}/source/linux")
+endif()
 
 target_link_libraries(sampx_omp PRIVATE OMP-SDK)
 

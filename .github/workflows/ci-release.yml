@@ -116,6 +116,7 @@ jobs:
         shell: pwsh
         run: |
           cmake -S server/omp -B build-omp-win -A Win32 `
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 `
             -DSAMPX_VERSION_MAJOR=${{ needs.compute-version.outputs.major }} `
             -DSAMPX_VERSION_MINOR=${{ needs.compute-version.outputs.minor }} `
             -DSAMPX_VERSION_PATCH=${{ needs.compute-version.outputs.patch }}
@@ -175,6 +176,7 @@ jobs:
           set -euo pipefail
           cmake -S server/omp -B build-omp-linux \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_C_FLAGS="-m32" \
             -DCMAKE_CXX_FLAGS="-m32" \
             -DCMAKE_SHARED_LINKER_FLAGS="-m32" \
