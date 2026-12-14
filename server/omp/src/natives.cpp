@@ -222,6 +222,24 @@ PAWN_NATIVE(SampXNatives, SX_GetVehicleModelEx, int(int vehicleid)) {
     return veh ? veh->getModel() : 0;
 }
 
+PAWN_NATIVE(SampXNatives, SX_SetVehicleDriveSide, int(int modelid, int side)) {
+    auto* comp = SampXComponent::Instance();
+    if (!comp || !comp->Core()) return 0;
+    return comp->Sessions().SetVehicleDriveSide(comp->Core()->getPlayers(), modelid, side);
+}
+
+PAWN_NATIVE(SampXNatives, SX_SetVehicleVariantDriveSide, int(const std::string& name, int side)) {
+    auto* comp = SampXComponent::Instance();
+    if (!comp || !comp->Core()) return 0;
+    return comp->Sessions().SetVehicleVariantDriveSide(comp->Core()->getPlayers(), name, side);
+}
+
+PAWN_NATIVE(SampXNatives, SX_SetCustomVehicleDriveSide, int(int customid, int side)) {
+    auto* comp = SampXComponent::Instance();
+    if (!comp || !comp->Core() || customid <= 0) return 0;
+    return comp->Sessions().SetVehicleVariantDriveSide(comp->Core()->getPlayers(), "cv" + std::to_string(customid), side);
+}
+
 PAWN_NATIVE(SampXNatives, SX_FindWeaponSkin, int(const std::string& name)) {
     auto* comp = SampXComponent::Instance();
     return comp ? comp->Sessions().FindWeaponSkin(name) : -1;

@@ -90,6 +90,8 @@ void SessionManager::Reset() {
     ifps_.clear();
     sessions_.clear();
     vehicleVariants_.clear();
+    modelDriveSides_.clear();
+    variantDriveSides_.clear();
     playerWeaponSkins_.clear();
     tracked_.clear();
     hintVeh_.clear();
@@ -356,6 +358,38 @@ int SessionManager::GetVehicleCustomModel(int vehicleid) const {
     return std::atoi(name.c_str() + 2);
 }
 
+int SessionManager::SetVehicleDriveSide(IPlayerPool& players, int modelid, int side) {
+    if (modelid < 400 || modelid > 611 || side < kDriveAuto || side > kDriveRHD) return 0;
+    if (side == kDriveAuto) modelDriveSides_.erase(modelid);
+    else modelDriveSides_[modelid] = side;
+
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "vdrive|m|%d|%d", modelid, side);
+    SendAll(players, buf);
+    return 1;
+}
+
+int SessionManager::SetVehicleVariantDriveSide(IPlayerPool& players, const std::string& name, int side) {
+    if (name.empty() || side < kDriveAuto || side > kDriveRHD) return 0;
+    std::string resolved = name;
+    for (const auto& v : variants_) {
+        if (IEquals(v.name, name)) {
+            resolved = v.name;
+            break;
+        }
+    }
+    for (auto it = variantDriveSides_.begin(); it != variantDriveSides_.end();) {
+        if (IEquals(it->first, resolved)) it = variantDriveSides_.erase(it);
+        else ++it;
+    }
+    if (side != kDriveAuto) variantDriveSides_[resolved] = side;
+
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "vdrive|v|%s|%d", resolved.c_str(), side);
+    SendAll(players, buf);
+    return 1;
+}
+
 int SessionManager::FindWeaponSkin(const std::string& name) const {
     for (size_t i = 0; i < weaponSkins_.size(); ++i) {
         if (IEquals(weaponSkins_[i].name, name)) return static_cast<int>(i);
@@ -448,6 +482,14 @@ void SessionManager::SyncPlayer(IPlayer& player) const {
     }
     for (const auto& [vehId, varName] : vehicleVariants_) {
         std::snprintf(buf, sizeof(buf), "vset|%d|%s", vehId, varName.c_str());
+        Send(&player, buf);
+    }
+    for (const auto& [modelid, side] : modelDriveSides_) {
+        std::snprintf(buf, sizeof(buf), "vdrive|m|%d|%d", modelid, side);
+        Send(&player, buf);
+    }
+    for (const auto& [varName, side] : variantDriveSides_) {
+        std::snprintf(buf, sizeof(buf), "vdrive|v|%s|%d", varName.c_str(), side);
         Send(&player, buf);
     }
     for (const auto& w : weaponSkins_) {

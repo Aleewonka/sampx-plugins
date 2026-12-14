@@ -23,6 +23,9 @@ inline uintptr_t kMiFlags = 0x2C;
 inline uintptr_t kMiColModel = 0x30;
 inline uintptr_t kMiDrawDistance = 0x38;
 inline uintptr_t kMiRwObject = 0x40;
+inline uintptr_t kDefVehMiStruct = 0xA0;
+inline uintptr_t kDefPedVehicle = 0x798;
+inline uintptr_t kDefEnterCarTargetDoor = 0x24;
 constexpr size_t kColModelAlloc = 0x80;
 constexpr uintptr_t kAtomicGeometry = 0x30;
 constexpr uintptr_t kDefEntMatrix = 0x18;
@@ -37,6 +40,9 @@ inline uintptr_t kMiFlags = 0x28;
 inline uintptr_t kMiColModel = 0x2C;
 inline uintptr_t kMiDrawDistance = 0x30;
 inline uintptr_t kMiRwObject = 0x34;
+inline uintptr_t kDefVehMiStruct = 0x78;
+inline uintptr_t kDefPedVehicle = 0x590;
+inline uintptr_t kDefEnterCarTargetDoor = 0x14;
 constexpr size_t kColModelAlloc = 0x40;
 constexpr uintptr_t kAtomicGeometry = 0x18;
 constexpr uintptr_t kDefEntMatrix = 0x14;
@@ -137,6 +143,20 @@ struct Api {
     void (*EntityDeleteRwObject)(void*) = nullptr;
     void (*WeaponFire)(void*, int, void*, int) = nullptr;
     uint8_t* vehicleAudioSettings = nullptr;
+
+    void (*PedSetPositionInCar)(void*) = nullptr;
+    Vec3 (*GetPositionToOpenCarDoor)(const void*, int) = nullptr;
+    Vec3* (*GetPositionToOpenCarDoorOut)(Vec3*, const void*, int) = nullptr;
+    int (*ComputeDoorFlag)(const void*, int, bool) = nullptr;
+    bool (*IsRoomForPedToLeaveCar)(const void*, int, Vec3*) = nullptr;
+    int (*ComputeTargetDoorToExit)(const void*, const void*) = nullptr;
+    int (*ComputeTargetDoorToEnterAsPassenger)(const void*, int) = nullptr;
+    int (*ComputePassengerIndexFromCarDoor)(const void*, int) = nullptr;
+    void* (*ComputeSlowJackedPed)(const void*, int) = nullptr;
+    bool (*GetNearestCarPassengerDoor)(const void*, const void*, Vec3*, int*, bool, bool, bool) = nullptr;
+    bool (*GetNearestCarDoor)(const void*, const void*, Vec3*, int*) = nullptr;
+    int (*EnterCarOppositeDoorFlag)(const void*) = nullptr;
+    void* (*EnterCarCreateSubTask)(void*, int, void*) = nullptr;
 };
 
 struct Layout {
@@ -151,6 +171,11 @@ struct Layout {
     size_t vehicleInfoSize = 0;
     size_t weaponInfoSize = 0;
     size_t audioSettingsSize = 0x24;
+    uintptr_t vehMiStruct = kDefVehMiStruct;
+    uintptr_t pedVehicle = kDefPedVehicle;
+    uintptr_t enterCarVehicle = kDefEnterCarTargetDoor - 4 - sizeof(void*);
+    uintptr_t enterCarFlags = kDefEnterCarTargetDoor - 4;
+    uintptr_t enterCarTargetDoor = kDefEnterCarTargetDoor;
 };
 
 extern Layout layout;
@@ -182,6 +207,12 @@ RpClump* ReadClumpWithTextures(const std::string& dffPath, RwTexDictionary* dict
 
 inline void* ModelInfo(int model) {
     return api.modelInfoPtrs && model >= 0 && model < kMaxModels ? api.modelInfoPtrs[model] : nullptr;
+}
+
+inline Vec3* VehicleFrontSeatDummy(void* mi) {
+    if (!mi || !layout.vehMiStruct) return nullptr;
+    auto* vehStruct = Field<Vec3*>(mi, layout.vehMiStruct);
+    return vehStruct ? vehStruct + 4 : nullptr;
 }
 
 }

@@ -18,6 +18,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -57,7 +58,9 @@ struct Variant {
     bool assetsReady = false;
     bool built = false;
     bool failed = false;
+    bool autoRhd = false;
     int txdSlot = -1;
+    int swapDepth = 0;
     Fields fields;
 };
 
@@ -114,6 +117,22 @@ void Exchange(CVehicleModelInfo* mi, Fields& f) {
 CVehicleModelInfo* VehicleInfo(int model) {
     CBaseModelInfo* mi = model >= 0 ? CModelInfo::GetModelInfo(model) : nullptr;
     return mi && mi->GetModelType() == MODEL_INFO_VEHICLE ? static_cast<CVehicleModelInfo*>(mi) : nullptr;
+}
+
+void BeginSwap(Variant* v) {
+    if (!v) return;
+    if (v->swapDepth == 0) {
+        if (CVehicleModelInfo* mi = VehicleInfo(v->base)) Exchange(mi, v->fields);
+    }
+    ++v->swapDepth;
+}
+
+void EndSwap(Variant* v) {
+    if (!v || v->swapDepth <= 0) return;
+    --v->swapDepth;
+    if (v->swapDepth == 0) {
+        if (CVehicleModelInfo* mi = VehicleInfo(v->base)) Exchange(mi, v->fields);
+    }
 }
 
 bool EnsureLoaded(int model) {
@@ -173,6 +192,14 @@ bool Build(Variant& v) {
     }
 
     static_cast<CClumpModelInfo*>(mi)->SetClump(clump);
+    if (mi->m_pVehicleStruct) {
+        CVector& seat = mi->m_pVehicleStruct->m_avDummyPos[4];
+        if (seat.x < -0.05f) {
+            v.autoRhd = true;
+            // Keep positive X so GetPositionToOpenCarDoor computes outer door offsets properly.
+            seat.x = std::abs(seat.x);
+        }
+    }
     Capture(mi, v.fields);
     std::memcpy(mi, backup, kInfoSize);
 
@@ -194,18 +221,16 @@ Variant* VariantOf(CVehicle* vehicle) {
 
 void __fastcall HookSetupRender(CVehicle* self, void*) {
     Variant* v = VariantOf(self);
-    CVehicleModelInfo* mi = v ? VehicleInfo(v->base) : nullptr;
-    if (mi) Exchange(mi, v->fields);
+    BeginSwap(v);
     g_setupRenderHook.thiscall<void>(self);
-    if (mi) Exchange(mi, v->fields);
+    EndSwap(v);
 }
 
 void __fastcall HookResetAfterRender(CVehicle* self, void*) {
     Variant* v = VariantOf(self);
-    CVehicleModelInfo* mi = v ? VehicleInfo(v->base) : nullptr;
-    if (mi) Exchange(mi, v->fields);
+    BeginSwap(v);
     g_resetRenderHook.thiscall<void>(self);
-    if (mi) Exchange(mi, v->fields);
+    EndSwap(v);
 }
 
 CBaseModelInfo* WeaponInfo(int model) {
@@ -389,17 +414,37 @@ void BeforeVehicleCreate(int vehicleId, int model) {
         Log("vehicle %d variant %s skipped (built %d, base %d, model %d)", vehicleId, v->name.c_str(), v->built, v->base, model);
         return;
     }
-    CVehicleModelInfo* mi = VehicleInfo(model);
-    if (!mi || !EnsureLoaded(model)) return;
-    Exchange(mi, v->fields);
+    if (!EnsureLoaded(model)) return;
+    BeginSwap(v);
     g_creating = v;
     Log("vehicle %d created as variant %s", vehicleId, v->name.c_str());
 }
 
 void AfterVehicleCreate(int) {
     if (!g_creating) return;
-    if (CVehicleModelInfo* mi = VehicleInfo(g_creating->base)) Exchange(mi, g_creating->fields);
+    EndSwap(g_creating);
     g_creating = nullptr;
+}
+
+ScopedSwap::ScopedSwap(Variant* v) : variant_(v) {
+    BeginSwap(variant_);
+}
+
+ScopedSwap::~ScopedSwap() {
+    EndSwap(variant_);
+}
+
+Variant* ActiveVariant(CVehicle* vehicle) {
+    return VariantOf(vehicle);
+}
+
+const std::string& VariantName(const Variant* v) {
+    static const std::string empty;
+    return v ? v->name : empty;
+}
+
+bool VariantAutoRHD(const Variant* v) {
+    return v && v->autoRhd;
 }
 
 }

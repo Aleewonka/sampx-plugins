@@ -33,6 +33,7 @@ add_library(sampx SHARED
     src/downloader.cpp
     src/models.cpp
     src/variants.cpp
+    src/vehicle_seats.cpp
     src/window.cpp
     src/timecyc.cpp
     src/bass_api.cpp

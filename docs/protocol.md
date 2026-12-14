@@ -18,6 +18,7 @@ reaches `OnPlayerCommandText`.
 | `file` | name, version, size |
 | `model` | ped/veh/obj, carrier id, dff, txd |
 | `vvar` / `vset` | name, model, dff, txd / vehicle id, name |
+| `vdrive` | kind (`m`/`v`), target (model id or variant name), side (`0`=auto, `1`=lhd, `2`=rhd) |
 | `wvar` / `wset` | name, model, dff, txd / player id, model, name (empty name resets, model -1 clears all) |
 | `objanim` | model id, ifp, anim, loop |
 | `tcyc` | file (empty restores the default) |

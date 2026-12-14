@@ -33,6 +33,8 @@ struct Variant {
     bool assetsReady = false;
     bool built = false;
     bool failed = false;
+    bool autoRhd = false;
+    int swapDepth = 0;
     RwTexDictionary* dict = nullptr;
     std::vector<uint8_t> fields;
 };
@@ -80,6 +82,18 @@ void Exchange(int model, std::vector<uint8_t>& fields) {
     std::swap_ranges(mi + kMiRwObject, mi + kMiRwObject + fields.size(), fields.begin());
 }
 
+void BeginSwap(Variant* v) {
+    if (!v) return;
+    if (v->swapDepth == 0) Exchange(v->base, v->fields);
+    ++v->swapDepth;
+}
+
+void EndSwap(Variant* v) {
+    if (!v || v->swapDepth <= 0) return;
+    --v->swapDepth;
+    if (v->swapDepth == 0) Exchange(v->base, v->fields);
+}
+
 bool LoadDict(const std::string& owner, const std::string& txd, RwTexDictionary*& out) {
     if (out) return true;
     out = ReadTexDictionary(dl::PathOf(txd));
@@ -116,6 +130,13 @@ bool Build(Variant& v) {
     }
 
     api.VehicleSetClump(mi, clump);
+    if (Vec3* seat = VehicleFrontSeatDummy(mi)) {
+        if (seat->x < -0.05f) {
+            v.autoRhd = true;
+            // Keep positive X so GetPositionToOpenCarDoor computes outer door offsets properly.
+            seat->x = std::abs(seat->x);
+        }
+    }
     v.fields.assign(mi + kMiRwObject, mi + size);
     std::memcpy(mi, backup.data(), size);
 
@@ -138,29 +159,25 @@ Variant* VariantOf(void* vehicle) {
 
 void HookSetupRender(void* self) {
     Variant* v = VariantOf(self);
-    if (v) Exchange(v->base, v->fields);
+    BeginSwap(v);
     g_origSetupRender(self);
-    if (v) Exchange(v->base, v->fields);
+    EndSwap(v);
 }
 
 void HookResetAfterRender(void* self) {
     Variant* v = VariantOf(self);
-    if (v) Exchange(v->base, v->fields);
+    BeginSwap(v);
     g_origResetAfterRender(self);
-    if (v) Exchange(v->base, v->fields);
-}
-
-bool IsAutomobile(void* vehicle) {
-    return api.automobileVtable && *static_cast<uintptr_t*>(vehicle) == api.automobileVtable;
+    EndSwap(v);
 }
 
 void Rebuild(void* vehicle, Variant* target) {
     if (!api.EntityDeleteRwObject || !api.AutomobileSetModelIndex || !IsAutomobile(vehicle)) return;
     int model = EntityModel(vehicle);
-    if (target) Exchange(model, target->fields);
+    BeginSwap(target);
     api.EntityDeleteRwObject(vehicle);
     api.AutomobileSetModelIndex(vehicle, static_cast<unsigned>(model));
-    if (target) Exchange(model, target->fields);
+    EndSwap(target);
 }
 
 float CameraDistance(void* entity) {
@@ -401,6 +418,31 @@ void Process() {
         else w->failed = true;
     }
     if (g_origSetupRender && g_origResetAfterRender) SyncVehicles();
+}
+
+ScopedSwap::ScopedSwap(Variant* v) : variant_(v) {
+    BeginSwap(variant_);
+}
+
+ScopedSwap::~ScopedSwap() {
+    EndSwap(variant_);
+}
+
+Variant* ActiveVariant(void* vehicle) {
+    return VariantOf(vehicle);
+}
+
+const std::string& VariantName(const Variant* v) {
+    static const std::string empty;
+    return v ? v->name : empty;
+}
+
+bool VariantAutoRHD(const Variant* v) {
+    return v && v->autoRhd;
+}
+
+bool IsAutomobile(void* vehicle) {
+    return vehicle && api.automobileVtable && *static_cast<uintptr_t*>(vehicle) == api.automobileVtable;
 }
 
 }

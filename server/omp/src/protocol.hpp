@@ -36,6 +36,12 @@ enum ModelKind : int {
     kModelWeapon = 3
 };
 
+enum DriveSide : int {
+    kDriveAuto = 0,
+    kDriveLHD = 1,
+    kDriveRHD = 2
+};
+
 struct FileEntry {
     std::string name;
     std::string version;
@@ -145,6 +151,8 @@ public:
     int SetVehicleVariant(IPlayerPool& players, int vehicleid, const std::string& name);
     int FindVariantBaseModel(const std::string& name) const;
     int GetVehicleCustomModel(int vehicleid) const;
+    int SetVehicleDriveSide(IPlayerPool& players, int modelid, int side);
+    int SetVehicleVariantDriveSide(IPlayerPool& players, const std::string& name, int side);
 
     int FindWeaponSkin(const std::string& name) const;
     int AddWeaponSkin(IPlayerPool& players, const std::string& name, int weaponModel, const std::string& dff, const std::string& txd);
@@ -179,6 +187,8 @@ private:
 
     std::unordered_map<int, PlayerSession> sessions_;
     std::unordered_map<int, std::string> vehicleVariants_;
+    std::unordered_map<int, int> modelDriveSides_;
+    std::unordered_map<std::string, int> variantDriveSides_;
     // playerid -> weaponModel -> skinName
     std::unordered_map<int, std::unordered_map<int, std::string>> playerWeaponSkins_;
     std::unordered_map<int, std::vector<TrackEntry>> tracked_;

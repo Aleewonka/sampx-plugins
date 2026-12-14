@@ -33,6 +33,7 @@ sampx-plugins/
 │       ├── downloader.*     # WinINet async asset fetcher into sampx_cache/<version>_<name> + WhenReady
 │       ├── models.*         # Custom ped/vehicle/object/weapon/mapping/optional models & .col loading
 │       ├── variants.*       # Per-vehicle variants (SetupRender/ResetAfterRender) & per-player weapon skins
+│       ├── vehicle_seats.*  # RHD/LHD ped_frontseat & driver/passenger entry/exit door hooks
 │       ├── anim.*           # External .ifp loading into CAnimManager, ped & looping object animations
 │       ├── bass_api.*       # Dynamic BASS audio DLL loader & function table
 │       ├── sound.*          # 2D/3D/attached SFX, weapon gunshot overrides/swaps, RPM engine loops
@@ -56,6 +57,7 @@ sampx-plugins/
 │       ├── downloader.*     # HTTP-only asset downloader (no HTTPS)
 │       ├── models.*         # Global skin/vehicle/weapon/object replacement
 │       ├── variants.*       # Per-vehicle variants & per-player weapon skins (Android)
+│       ├── vehicle_seats.*  # RHD/LHD ped_frontseat & driver/passenger entry/exit door hooks (Android 32/64-bit)
 │       ├── sound.*          # BASS / AML audio playback, weapon & engine sound swaps (Android)
 │       ├── entities.*       # Pool-to-SA-MP entity matching from server me|/ent| hints
 │       ├── timecyc.*        # Timecyc override
@@ -69,7 +71,7 @@ sampx-plugins/
 │   │       ├── component.*  # SampXComponent (IComponent, config.json, events, stream/tick hints, Pawn callbacks)
 │   │       ├── protocol.*   # SessionManager, #SX: chunking, /sx parser, SyncPlayer, Android entity hints, state store
 │   │       ├── http_server.*# Embedded HTTP/1.1 static asset server (WinSock2 / POSIX)
-│   │       ├── natives.*    # 56 PAWN_NATIVE SX_* bindings
+│   │       ├── natives.*    # 59 PAWN_NATIVE SX_* bindings
 │   │       └── version.hpp.in
 │   └── sampx_http/          # Legacy SA-MP plugin serving assets on game TCP port
 │       ├── sampx_http.cpp   # Multi-threaded TCP HTTP/1.1 GET/HEAD static file server
@@ -113,6 +115,9 @@ sampx-plugins/
 4. **Per-Entity Variants (`client/src/variants.cpp`):**
    - Vehicle variants swap model data around `CVehicle::SetupRender` (`0x6D64F0`) and `ResetAfterRender` (`0x6D0E20`).
    - Weapon skins hook `CPed::AddWeaponModel` (`0x5E5ED0`) per ped.
+5. **Vehicle Seat & Door Side (`client/src/vehicle_seats.cpp`, `android/src/vehicle_seats.cpp`):**
+   - Auto-detects RHD vehicles when `ped_frontseat.x < -0.05f` (normalizing stored dummy X to `+abs(x)`) or via server `vdrive|<m|v>|<target>|<0|1|2>` (`SX_SetVehicleDriveSide` / `SX_SetVehicleVariantDriveSide` / `SX_SetCustomVehicleDriveSide`).
+   - Swaps variant `CVehicleModelInfo` state around `CPed::SetPedPositionInCar` (`0x5DF910`), `CCarEnterExit::*` (`0x64E740`, `0x64E550`, `0x6504C0`, `0x64F110`, `0x64F190`, `0x64F1E0`, `0x64F070`, `0x650BB0`, `0x6528F0`), and `CTaskComplexEnterCar::*` (`0x63AB70`, `0x63E040`), mirroring front doors (`8 <-> 10`) and seat X for RHD automobiles.
 
 ---
 

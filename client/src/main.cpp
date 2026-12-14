@@ -10,6 +10,7 @@
 #include "timecyc.h"
 #include "ui.h"
 #include "variants.h"
+#include "vehicle_seats.h"
 #include "window.h"
 #include "util.h"
 
@@ -39,6 +40,7 @@ void Tick() {
         sx::ui::Init();
         sx::dl::Init();
         sx::variants::Init();
+        sx::vehicle_seats::Init();
         sx::samp::SetVehicleCreateCallbacks(&sx::variants::BeforeVehicleCreate, &sx::variants::AfterVehicleCreate);
         sx::sound::InstallHooks();
     }

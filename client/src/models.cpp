@@ -22,6 +22,7 @@
 
 #include <windows.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -63,6 +64,7 @@ struct ObjectAnim {
 
 std::unordered_map<int, Replacement> g_replacements;
 std::unordered_map<int, ObjectAnim> g_objectAnims;
+std::unordered_set<int> g_autoRhdModels;
 DWORD g_lastTick = 0;
 
 bool ModelInUse(Kind kind, int model) {
@@ -223,6 +225,20 @@ bool Apply(Replacement& r) {
     else
         static_cast<CAtomicModelInfo*>(mi)->SetAtomic(atomic);
 
+    if (r.kind == Kind::Vehicle) {
+        auto* vmi = static_cast<CVehicleModelInfo*>(mi);
+        if (vmi->m_pVehicleStruct) {
+            CVector& seat = vmi->m_pVehicleStruct->m_avDummyPos[4];
+            if (seat.x < -0.05f) {
+                g_autoRhdModels.insert(r.model);
+                // Keep positive X so GetPositionToOpenCarDoor computes outer door offsets properly.
+                seat.x = std::abs(seat.x);
+            } else {
+                g_autoRhdModels.erase(r.model);
+            }
+        }
+    }
+
     if (r.kind == Kind::Weapon) AttachWeapon(r.model, holders);
     if (r.kind == Kind::Object) ApplyCol(r, mi);
     if (r.drawDistance > 0.0f) {
@@ -259,6 +275,7 @@ void Restore(Replacement& r) {
     }
     r.applied = false;
     r.txdSlot = -1;
+    g_autoRhdModels.erase(r.model);
 }
 
 void ProcessObjectAnims() {
@@ -320,6 +337,7 @@ void Reset() {
         r.assetsReady = false;
     }
     g_objectAnims.clear();
+    g_autoRhdModels.clear();
 }
 
 Kind ParseKind(const std::string& s) {
@@ -329,6 +347,10 @@ Kind ParseKind(const std::string& s) {
     return Kind::Object;
 }
 
+}
+
+bool IsModelAutoRHD(int model) {
+    return g_autoRhdModels.contains(model);
 }
 
 RpClump* ReadClump(const std::string& path, CBaseModelInfo* mi, bool vehicle) {

@@ -20,6 +20,10 @@
 #define SX_ATTACH_VEHICLE       2
 #define SX_ATTACH_OBJECT        3
 
+#define SX_DRIVE_AUTO           0
+#define SX_DRIVE_LHD            1
+#define SX_DRIVE_RHD            2
+
 forward SX_OnPlayerReady(playerid, client);
 forward SX_OnPlayerUIClick(playerid, elementid);
 forward SX_OnPlayerFileStatus(playerid, const file[], success);
@@ -55,6 +59,9 @@ native SX_CreateCustomVehicle(customid, Float:x, Float:y, Float:z, Float:angle, 
 native SX_SetVehicleCustomModel(vehicleid, customid);
 native SX_GetVehicleCustomModel(vehicleid);
 native SX_GetVehicleModelEx(vehicleid);
+native SX_SetVehicleDriveSide(modelid, side);
+native SX_SetVehicleVariantDriveSide(const name[], side);
+native SX_SetCustomVehicleDriveSide(customid, side);
 native SX_FindWeaponSkin(const name[]);
 native SX_AddWeaponSkin(const name[], weaponmodelid, const dff[], const txd[]);
 native SX_SetPlayerWeaponSkin(playerid, const name[]);
@@ -188,6 +195,10 @@ static
     gSX_Variants[SX_MAX_VARIANTS][E_SX_VARIANT],
     gSX_VariantCount,
     gSX_VehicleVariant[MAX_VEHICLES],
+    gSX_ModelDriveSide[212],
+    gSX_VariantDriveNames[SX_MAX_VARIANTS][32],
+    gSX_VariantDriveSides[SX_MAX_VARIANTS],
+    gSX_VariantDriveCount,
     gSX_WeaponSkins[SX_MAX_WEAPON_SKINS][E_SX_WEAPON_SKIN],
     gSX_WeaponSkinCount,
     bool:gSX_PlayerWeaponSkin[MAX_PLAYERS][SX_MAX_WEAPON_SKINS],
@@ -761,6 +772,52 @@ stock SX_RegisterVehicleHandling(modelid, asmodelid)
     return SX_AddSoundEntry(5, modelid, line);
 }
 
+stock SX_SetVehicleDriveSide(modelid, side)
+{
+    if (modelid < 400 || modelid > 611 || side < SX_DRIVE_AUTO || side > SX_DRIVE_RHD) return 0;
+    gSX_ModelDriveSide[modelid - 400] = side;
+    new line[32];
+    format(line, sizeof line, "vdrive|m|%d|%d", modelid, side);
+    SX_SendAll(line);
+    return 1;
+}
+
+stock SX_SetVehicleVariantDriveSide(const name[], side)
+{
+    if (!name[0] || side < SX_DRIVE_AUTO || side > SX_DRIVE_RHD) return 0;
+    new idx = -1;
+    for (new i = 0; i < gSX_VariantDriveCount; i++) {
+        if (!strcmp(gSX_VariantDriveNames[i], name, true)) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == -1) {
+        if (side == SX_DRIVE_AUTO) {
+            new line[64];
+            format(line, sizeof line, "vdrive|v|%s|%d", name, side);
+            SX_SendAll(line);
+            return 1;
+        }
+        if (gSX_VariantDriveCount >= SX_MAX_VARIANTS) return 0;
+        idx = gSX_VariantDriveCount++;
+        format(gSX_VariantDriveNames[idx], 32, "%s", name);
+    }
+    gSX_VariantDriveSides[idx] = side;
+    new line[64];
+    format(line, sizeof line, "vdrive|v|%s|%d", gSX_VariantDriveNames[idx], side);
+    SX_SendAll(line);
+    return 1;
+}
+
+stock SX_SetCustomVehicleDriveSide(customid, side)
+{
+    if (customid <= 0) return 0;
+    new name[32];
+    format(name, sizeof name, "cv%d", customid);
+    return SX_SetVehicleVariantDriveSide(name, side);
+}
+
 stock SX_RegisterObjectAnim(modelid, const ifp[], const anim[], bool:loop = true)
 {
     new line[160];
@@ -945,6 +1002,16 @@ static stock SX_SyncPlayer(playerid)
     for (new v = 0; v < MAX_VEHICLES; v++) {
         if (!gSX_VehicleVariant[v]) continue;
         format(line, sizeof line, "vset|%d|%s", v, gSX_Variants[gSX_VehicleVariant[v] - 1][sxVariantName]);
+        SX_Send(playerid, line);
+    }
+    for (new m = 0; m < sizeof gSX_ModelDriveSide; m++) {
+        if (!gSX_ModelDriveSide[m]) continue;
+        format(line, sizeof line, "vdrive|m|%d|%d", m + 400, gSX_ModelDriveSide[m]);
+        SX_Send(playerid, line);
+    }
+    for (new i = 0; i < gSX_VariantDriveCount; i++) {
+        if (!gSX_VariantDriveSides[i]) continue;
+        format(line, sizeof line, "vdrive|v|%s|%d", gSX_VariantDriveNames[i], gSX_VariantDriveSides[i]);
         SX_Send(playerid, line);
     }
     for (new i = 0; i < gSX_WeaponSkinCount; i++) {

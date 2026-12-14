@@ -21,6 +21,7 @@ set(SAMPX_COMMON_SOURCES
     src/entities.cpp
     src/sound.cpp
     src/variants.cpp
+    src/vehicle_seats.cpp
 )
 
 if(SAMPX_RESAMP)

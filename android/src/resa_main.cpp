@@ -10,6 +10,7 @@
 #include "timecyc.h"
 #include "util.h"
 #include "variants.h"
+#include "vehicle_seats.h"
 
 #include <cstring>
 #include <vector>
@@ -30,6 +31,7 @@ void Start() {
     sx::entities::Init();
     sx::sound::Init();
     sx::variants::Init();
+    sx::vehicle_seats::Init();
     sx::dl::Init();
     sx::samp::Init(&sx::net::FilterChat);
 }

@@ -10,6 +10,7 @@
 #include "timecyc.h"
 #include "util.h"
 #include "variants.h"
+#include "vehicle_seats.h"
 
 namespace {
 
@@ -27,6 +28,7 @@ void Tick() {
         sx::entities::Init();
         sx::sound::Init();
         sx::variants::Init();
+        sx::vehicle_seats::Init();
         sx::dl::Init();
     }
     sx::gta::CheckEntityLayout();

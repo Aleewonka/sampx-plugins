@@ -333,6 +333,57 @@ void DetectModelInfoLayout() {
         static_cast<unsigned>(WeaponModelInfoSize()), ref, txd, rw, flags, colStore);
 }
 
+void DetectSeatOffsets() {
+    constexpr int P = static_cast<int>(sizeof(void*));
+    int cfgStruct = aml::CfgInt("gta", "veh_mi_struct", 0);
+    if (cfgStruct > 0) {
+        layout.vehMiStruct = static_cast<uintptr_t>(cfgStruct);
+    } else {
+        uintptr_t fn = Sym(Member("CVehicleModelInfo", "GetWheelPosn", "EiR7CVectorb"));
+        if (!fn) fn = Sym(Member("CVehicleModelInfo", "GetWheelPosn", "EiP7CVectorb"));
+        if (!fn) fn = Sym(Member("CVehicleModelInfo", "GetOriginalCompPosition", "ER7CVectori"));
+        for (const auto& a : ThisAccesses(fn)) {
+            if (!a.store && a.size == P && a.offset > static_cast<int>(kMiRwObject) && a.offset < 0x140) {
+                layout.vehMiStruct = static_cast<uintptr_t>(a.offset);
+                break;
+            }
+        }
+    }
+
+    int cfgPedVeh = aml::CfgInt("gta", "ped_vehicle", 0);
+    if (cfgPedVeh > 0) {
+        layout.pedVehicle = static_cast<uintptr_t>(cfgPedVeh);
+    } else {
+        uintptr_t fn = Sym(Member("CPed", "SetRadioStation", "Ev"));
+        if (!fn) fn = reinterpret_cast<uintptr_t>(api.PedSetPositionInCar);
+        for (const auto& a : ThisAccesses(fn, 64)) {
+            if (!a.store && a.size == P && a.offset >= 0x400 && a.offset < 0xC00) {
+                layout.pedVehicle = static_cast<uintptr_t>(a.offset);
+                break;
+            }
+        }
+    }
+
+    int cfgDoor = aml::CfgInt("gta", "enter_car_target_door", 0);
+    if (cfgDoor > 0) {
+        layout.enterCarTargetDoor = static_cast<uintptr_t>(cfgDoor);
+    } else if (api.EnterCarOppositeDoorFlag) {
+        for (const auto& a : ThisAccesses(reinterpret_cast<uintptr_t>(api.EnterCarOppositeDoorFlag), 48)) {
+            if (!a.store && a.size == 4 && a.offset >= 3 * P && a.offset < 0x80) {
+                layout.enterCarTargetDoor = static_cast<uintptr_t>(a.offset);
+                break;
+            }
+        }
+    }
+    layout.enterCarFlags = layout.enterCarTargetDoor - 4;
+    layout.enterCarVehicle = layout.enterCarFlags - static_cast<uintptr_t>(P);
+
+    Log("seat offsets: veh_mi_struct 0x%X, ped_vehicle 0x%X, enter_car(veh 0x%X, flags 0x%X, door 0x%X)",
+        static_cast<unsigned>(layout.vehMiStruct), static_cast<unsigned>(layout.pedVehicle),
+        static_cast<unsigned>(layout.enterCarVehicle), static_cast<unsigned>(layout.enterCarFlags),
+        static_cast<unsigned>(layout.enterCarTargetDoor));
+}
+
 bool LooksLikeAudioSettings(uintptr_t base, size_t stride) {
     if (!base || (base & 3) || stride < 0x10 || stride > 0x80 || !InLibrary(base, stride * kVehicleCount)) return false;
     const auto* t = reinterpret_cast<const uint8_t*>(base);
@@ -467,6 +518,78 @@ bool Init() {
         Member("CAEWeaponAudioEntity", "WeaponFire", "EiP9CPhysicali"),
     });
 
+    Bind(api.PedSetPositionInCar, Member("CPed", "SetPedPositionInCar", "Ev"), false);
+    api.GetPositionToOpenCarDoor = reinterpret_cast<Vec3 (*)(const void*, int)>(
+        Sym(Member("CCarEnterExit", "GetPositionToOpenCarDoor", "EPK8CVehiclei")));
+    if (!api.GetPositionToOpenCarDoor) {
+        api.GetPositionToOpenCarDoor = reinterpret_cast<Vec3 (*)(const void*, int)>(
+            Sym(Member("CCarEnterExit", "GetPositionToOpenCarDoor", "EP8CVehiclei")));
+    }
+    if (!api.GetPositionToOpenCarDoor) {
+        api.GetPositionToOpenCarDoorOut = reinterpret_cast<Vec3* (*)(Vec3*, const void*, int)>(
+            Sym(Member("CCarEnterExit", "GetPositionToOpenCarDoor", "EP7CVectorPK8CVehiclei")));
+        if (!api.GetPositionToOpenCarDoorOut) {
+            api.GetPositionToOpenCarDoorOut = reinterpret_cast<Vec3* (*)(Vec3*, const void*, int)>(
+                Sym(Member("CCarEnterExit", "GetPositionToOpenCarDoor", "EP7CVectorP8CVehiclei")));
+        }
+    }
+    api.ComputeDoorFlag = reinterpret_cast<int (*)(const void*, int, bool)>(
+        Sym(Member("CCarEnterExit", "ComputeDoorFlag", "EPK8CVehicleib")));
+    if (!api.ComputeDoorFlag) {
+        api.ComputeDoorFlag = reinterpret_cast<int (*)(const void*, int, bool)>(
+            Sym(Member("CCarEnterExit", "ComputeDoorFlag", "EP8CVehicleib")));
+    }
+    api.IsRoomForPedToLeaveCar = reinterpret_cast<bool (*)(const void*, int, Vec3*)>(
+        Sym(Member("CCarEnterExit", "IsRoomForPedToLeaveCar", "EPK8CVehicleiP7CVector")));
+    if (!api.IsRoomForPedToLeaveCar) {
+        api.IsRoomForPedToLeaveCar = reinterpret_cast<bool (*)(const void*, int, Vec3*)>(
+            Sym(Member("CCarEnterExit", "IsRoomForPedToLeaveCar", "EP8CVehicleiP7CVector")));
+    }
+    api.ComputeTargetDoorToExit = reinterpret_cast<int (*)(const void*, const void*)>(
+        Sym(Member("CCarEnterExit", "ComputeTargetDoorToExit", "EPK8CVehiclePK4CPed")));
+    if (!api.ComputeTargetDoorToExit) {
+        api.ComputeTargetDoorToExit = reinterpret_cast<int (*)(const void*, const void*)>(
+            Sym(Member("CCarEnterExit", "ComputeTargetDoorToExit", "EP8CVehicleP4CPed")));
+    }
+    api.ComputeTargetDoorToEnterAsPassenger = reinterpret_cast<int (*)(const void*, int)>(
+        Sym(Member("CCarEnterExit", "ComputeTargetDoorToEnterAsPassenger", "EPK8CVehiclei")));
+    if (!api.ComputeTargetDoorToEnterAsPassenger) {
+        api.ComputeTargetDoorToEnterAsPassenger = reinterpret_cast<int (*)(const void*, int)>(
+            Sym(Member("CCarEnterExit", "ComputeTargetDoorToEnterAsPassenger", "EP8CVehiclei")));
+    }
+    api.ComputePassengerIndexFromCarDoor = reinterpret_cast<int (*)(const void*, int)>(
+        Sym(Member("CCarEnterExit", "ComputePassengerIndexFromCarDoor", "EPK8CVehiclei")));
+    if (!api.ComputePassengerIndexFromCarDoor) {
+        api.ComputePassengerIndexFromCarDoor = reinterpret_cast<int (*)(const void*, int)>(
+            Sym(Member("CCarEnterExit", "ComputePassengerIndexFromCarDoor", "EP8CVehiclei")));
+    }
+    api.ComputeSlowJackedPed = reinterpret_cast<void* (*)(const void*, int)>(
+        Sym(Member("CCarEnterExit", "ComputeSlowJackedPed", "EPK8CVehiclei")));
+    if (!api.ComputeSlowJackedPed) {
+        api.ComputeSlowJackedPed = reinterpret_cast<void* (*)(const void*, int)>(
+            Sym(Member("CCarEnterExit", "ComputeSlowJackedPed", "EP8CVehiclei")));
+    }
+    api.GetNearestCarPassengerDoor = reinterpret_cast<bool (*)(const void*, const void*, Vec3*, int*, bool, bool, bool)>(
+        Sym(Member("CCarEnterExit", "GetNearestCarPassengerDoor", "EPK4CPedPK8CVehicleP7CVectorPibbb")));
+    if (!api.GetNearestCarPassengerDoor) {
+        api.GetNearestCarPassengerDoor = reinterpret_cast<bool (*)(const void*, const void*, Vec3*, int*, bool, bool, bool)>(
+            Sym(Member("CCarEnterExit", "GetNearestCarPassengerDoor", "EP4CPedP8CVehicleP7CVectorPibbb")));
+    }
+    for (const char* sig : {"EPK4CPedPK8CVehicleR7CVectorRi", "EPK4CPedPK8CVehicleP7CVectorPi",
+                            "EP4CPedP8CVehicleR7CVectorRi", "EP4CPedP8CVehicleP7CVectorPi"}) {
+        api.GetNearestCarDoor = reinterpret_cast<bool (*)(const void*, const void*, Vec3*, int*)>(
+            Sym(Member("CCarEnterExit", "GetNearestCarDoor", sig)));
+        if (api.GetNearestCarDoor) break;
+    }
+    api.EnterCarOppositeDoorFlag = reinterpret_cast<int (*)(const void*)>(
+        Sym("_ZNK20CTaskComplexEnterCar31ComputeTargetDoorOppositeToFlagEv"));
+    if (!api.EnterCarOppositeDoorFlag) {
+        api.EnterCarOppositeDoorFlag = reinterpret_cast<int (*)(const void*)>(
+            Sym(Member("CTaskComplexEnterCar", "ComputeTargetDoorOppositeToFlag", "Ev")));
+    }
+    api.EnterCarCreateSubTask = reinterpret_cast<void* (*)(void*, int, void*)>(
+        Sym(Member("CTaskComplexEnterCar", "CreateSubTask", "EiP4CPed")));
+
     layout.entMatrix = aml::CfgInt("gta", "entity_matrix", kDefEntMatrix);
     layout.entPlacement = aml::CfgInt("gta", "entity_placement", kDefEntPlacement);
     layout.entRwObject = aml::CfgInt("gta", "entity_rwobject", kDefEntRwObject);
@@ -480,6 +603,7 @@ bool Init() {
 
     Log("libGTASA symbols resolved, %d missing", g_missing);
     DetectModelInfoLayout();
+    DetectSeatOffsets();
     Log("entity layout: matrix 0x%X, placement 0x%X, rw object 0x%X, model 0x%X%s",
         static_cast<unsigned>(layout.entMatrix), static_cast<unsigned>(layout.entPlacement),
         static_cast<unsigned>(layout.entRwObject), static_cast<unsigned>(layout.entModel),

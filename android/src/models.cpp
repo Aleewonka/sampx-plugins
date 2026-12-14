@@ -4,12 +4,14 @@
 #include "protocol.h"
 #include "util.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace sx::models {
@@ -43,6 +45,7 @@ struct Replacement {
 };
 
 std::unordered_map<int, Replacement> g_replacements;
+std::unordered_set<int> g_autoRhdModels;
 uint32_t g_lastTick = 0;
 
 bool ModelInUse(int model) {
@@ -178,6 +181,15 @@ bool Apply(Replacement& r) {
     Log("model %d: setting clump", r.model);
     if (vehicle) {
         SetVehicleClump(mi, clump, dffCol);
+        if (Vec3* seat = VehicleFrontSeatDummy(mi)) {
+            if (seat->x < -0.05f) {
+                g_autoRhdModels.insert(r.model);
+                // Keep positive X so GetPositionToOpenCarDoor computes outer door offsets properly.
+                seat->x = std::abs(seat->x);
+            } else {
+                g_autoRhdModels.erase(r.model);
+            }
+        }
     } else {
         DeleteRwObject(r.kind, mi, atomic);
         if (atomic) api.AtomicSetAtomic(mi, single);
@@ -217,9 +229,11 @@ void Restore(Replacement& r) {
     if (r.dict && api.TexDictDestroy) api.TexDictDestroy(r.dict);
     r.dict = nullptr;
     r.applied = false;
+    g_autoRhdModels.erase(r.model);
 }
 
 void Reset() {
+    g_autoRhdModels.clear();
     for (auto& [id, r] : g_replacements) {
         if (!r.applied) continue;
         if (ModelInUse(id)) r.wantRestore = true;
@@ -252,6 +266,10 @@ bool LoadOriginal(int model) {
     api.RequestModel(model, kGameRequired | kKeepInMemory);
     api.LoadAllRequestedModels(false);
     return Field<void*>(mi, kMiRwObject) != nullptr;
+}
+
+bool IsModelAutoRHD(int model) {
+    return g_autoRhdModels.count(model) != 0;
 }
 
 void Init() {
