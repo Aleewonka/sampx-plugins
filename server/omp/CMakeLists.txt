@@ -22,6 +22,9 @@ if(MSVC)
 endif()
 
 include(FetchContent)
+if(POLICY CMP0169)
+    cmake_policy(SET CMP0169 OLD)
+endif()
 
 # Prefer local checkouts if available; otherwise fetch pinned commits for CI builds.
 set(DEFAULT_OMP_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../references/open.mp-sdk")
@@ -51,7 +54,10 @@ else()
         GIT_TAG bca794a1bc17c6bcb60c1fd0360b4daaff63d50a
         SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/deps/pawn"
     )
-    FetchContent_MakeAvailable(pawn_amx)
+    FetchContent_GetProperties(pawn_amx)
+    if(NOT pawn_amx_POPULATED)
+        FetchContent_Populate(pawn_amx)
+    endif()
     set(_PAWN_AMX_DIR "${pawn_amx_SOURCE_DIR}")
 endif()
 
@@ -65,7 +71,10 @@ else()
         GIT_TAG 4607563bc393e14d499a73a8cfb7d4f226130a45
         SOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/deps/pawn-natives"
     )
-    FetchContent_MakeAvailable(pawn_natives)
+    FetchContent_GetProperties(pawn_natives)
+    if(NOT pawn_natives_POPULATED)
+        FetchContent_Populate(pawn_natives)
+    endif()
     set(_PAWN_NATIVES_DIR "${pawn_natives_SOURCE_DIR}")
     set(_PAWN_NATIVES_PARENT "${CMAKE_CURRENT_BINARY_DIR}/deps")
 endif()

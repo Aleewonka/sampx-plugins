@@ -1,8 +1,8 @@
 #include "component.hpp"
 #include "version.hpp"
 
-#include <Server/Components/Pawn/Impl/pawn_impl.hpp>
 #include <Server/Components/Pawn/Impl/pawn_natives.hpp>
+#include <Server/Components/Pawn/Impl/pawn_impl.hpp>
 
 #include <cctype>
 
