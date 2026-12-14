@@ -583,7 +583,7 @@ void SessionManager::SendHintsForPlayer(IPlayer& viewer, IPlayerPool& players, I
     }
 
     if (vehicles) {
-        for (IVehicle* v : vehicles->entries()) {
+        for (IVehicle* v : *vehicles) {
             if (!v) continue;
             if (!full && movedVehs && movedVehs->find(v->getID()) == movedVehs->end()) continue;
             if (!WantsVehHint(viewer, *v, now)) continue;
@@ -626,7 +626,7 @@ void SessionManager::TickHints(TimePoint now, IPlayerPool& players, IVehiclesCom
 
     std::unordered_set<int> movedVehs;
     if (vehicles) {
-        for (IVehicle* v : vehicles->entries()) {
+        for (IVehicle* v : *vehicles) {
             if (!v) continue;
             const Vector3 pos = v->getPosition();
             const int engine = v->getParams().engine != 0 ? 1 : 0;
