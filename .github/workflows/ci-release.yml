@@ -217,17 +217,20 @@ jobs:
 
     env:
       PLUGIN_SDK_SHA: 15f15b60bbf74c106e1b496ff92c98764abf4605
-      PLUGIN_SDK_DIR: ${{ runner.temp }}\plugin-sdk
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set plugin-sdk path
+        shell: pwsh
+        run: echo "PLUGIN_SDK_DIR=${{ runner.temp }}\plugin-sdk" >> $env:GITHUB_ENV
+
       - name: Cache built plugin-sdk
         id: cache-plugin-sdk
         uses: actions/cache@v4
         with:
-          path: ${{ env.PLUGIN_SDK_DIR }}
+          path: ${{ runner.temp }}\plugin-sdk
           key: plugin-sdk-${{ env.PLUGIN_SDK_SHA }}-win32-release-v1
 
       - name: Setup MSBuild
