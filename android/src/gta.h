@@ -62,6 +62,8 @@ inline size_t WeaponModelInfoSize() {
 
 using TextureFindCallback = RwTexture* (*)(const char* name);
 
+struct Vec3 { float x = 0, y = 0, z = 0; };
+
 struct Api {
     void (*GameProcess)() = nullptr;
     void** modelInfoPtrs = nullptr;
@@ -190,8 +192,6 @@ template <typename T>
 T& Field(void* base, uintptr_t offset) {
     return *reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(base) + offset);
 }
-
-struct Vec3 { float x = 0, y = 0, z = 0; };
 
 bool EntityPos(void* entity, Vec3& out);
 bool CameraRight(Vec3& out);
