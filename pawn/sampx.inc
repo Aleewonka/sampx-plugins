@@ -3,11 +3,87 @@
 #endif
 #define _sampx_included
 
+#define SX_PROTOCOL             1
+
+#define SX_CLIENT_NONE          0
+#define SX_CLIENT_037R1         1
+#define SX_CLIENT_03DL          2
+#define SX_CLIENT_ANDROID       3
+
+#define SX_MODEL_PED            0
+#define SX_MODEL_VEHICLE        1
+#define SX_MODEL_OBJECT         2
+#define SX_MODEL_WEAPON         3
+
+#define SX_ATTACH_WORLD         0
+#define SX_ATTACH_PLAYER        1
+#define SX_ATTACH_VEHICLE       2
+#define SX_ATTACH_OBJECT        3
+
+forward SX_OnPlayerReady(playerid, client);
+forward SX_OnPlayerUIClick(playerid, elementid);
+forward SX_OnPlayerFileStatus(playerid, const file[], success);
+
+#if defined _INC_open_mp || defined SAMPX_OMP
+
+native SX_Send(playerid, const line[]);
+native SX_SendAll(const line[]);
+native bool:SX_IsActive(playerid);
+native SX_GetClient(playerid);
+native SX_SetAssetURL(const url[]);
+native SX_AddFile(const name[], const version[] = "1", size = 0);
+native SX_AddCharModel(baseid, newid, const dff[], const txd[]);
+native SX_AddSimpleModel(virtualworld, baseid, newid, const dff[], const txd[]);
+native SX_AddCarrierSkin(carrierid, const dff[], const txd[]);
+native SX_AddCarrierObject(carrierid, const dff[], const txd[], const col[] = "", Float:drawdist = 0.0);
+native SX_AddWeaponModel(weaponmodelid, const dff[], const txd[]);
+native SX_AddOptionalModel(kind, carrierid, const dff[], const txd[], const col[] = "", Float:drawdist = 0.0);
+native SX_EnableModel(playerid, index);
+native SX_DisableModel(playerid, index);
+native SX_AddCustomMapping(carrierid, const name[], const txd[], Float:x, Float:y, Float:z, Float:rz = 0.0, Float:drawdist = 300.0);
+native SX_AddVehicleModel(carrierid, const dff[], const txd[]);
+native SX_RegisterWeaponSound(weaponid, const file[], Float:range = 60.0, Float:volume = 1.0);
+native SX_RegisterWeaponSwap(weaponid, asweaponid);
+native SX_RegisterEngineSound(modelid, const file[], Float:range = 50.0, Float:volume = 1.0, Float:minpitch = 0.6, Float:maxpitch = 1.8, bool:muteoriginal = true);
+native SX_RegisterVehicleSwap(modelid, asmodelid);
+native SX_AddVehicleVariant(const name[], basemodelid, const dff[], const txd[]);
+native SX_SetVehicleVariant(vehicleid, const name[]);
+native SX_ResetVehicleVariant(vehicleid);
+native SX_CreateVehicleVariant(const name[], modelid, Float:x, Float:y, Float:z, Float:angle, color1, color2, respawn_delay, addsiren = 0);
+native SX_FindWeaponSkin(const name[]);
+native SX_AddWeaponSkin(const name[], weaponmodelid, const dff[], const txd[]);
+native SX_SetPlayerWeaponSkin(playerid, const name[]);
+native SX_ResetPlayerWeaponSkin(playerid, weaponmodelid);
+native bool:SX_HasPlayerWeaponSkin(playerid, const name[]);
+native SX_RegisterVehicleHandling(modelid, asmodelid);
+native SX_RegisterObjectAnim(modelid, const ifp[], const anim[], bool:loop = true);
+native SX_RegisterIFP(const file[]);
+native SX_SetDefaultTimecyc(const file[]);
+native SX_SetTimecyc(playerid, const file[]);
+native SX_PlaySound(playerid, handle, const file[], Float:x = 0.0, Float:y = 0.0, Float:z = 0.0, Float:range = 0.0, Float:volume = 1.0, bool:loop = false);
+native SX_PlaySoundAttached(playerid, handle, const file[], attachtype, targetid, Float:range = 30.0, Float:volume = 1.0, bool:loop = false, Float:ox = 0.0, Float:oy = 0.0, Float:oz = 0.0);
+native SX_StopSound(playerid, handle);
+native SX_CreateEffect(playerid, handle, const name[], Float:x, Float:y, Float:z, duration = 0);
+native SX_AttachEffect(playerid, handle, const name[], attachtype, targetid, Float:ox = 0.0, Float:oy = 0.0, Float:oz = 0.0, duration = -1);
+native SX_StopEffect(playerid, handle);
+native SX_SetPostFX(playerid, const name[], enable);
+native SX_ShakeCamera(playerid, Float:force);
+native SX_PlayAnim(forplayerid, targetid, const ifp[], const anim[], bool:loop = false, bool:partial = false, Float:delta = 4.0);
+native SX_PlayAnimForAll(targetid, const ifp[], const anim[], bool:loop = false, bool:partial = false, Float:delta = 4.0);
+native SX_StopAnimForAll(targetid);
+native SX_UICreate(playerid, id, parent, const type[], const props[] = "");
+native SX_UISet(playerid, id, const props[]);
+native SX_UIDestroy(playerid, id);
+native SX_UIFade(playerid, id, Float:alpha, ms);
+native SX_UIClear(playerid);
+native SX_UICursor(playerid, bool:toggle);
+
+#else
+
 #if !defined _pawnraknet_included && !defined PAWNRAKNET_INCLUDE_VERSION
     #error sampx.inc requires Pawn.RakNet to be included first
 #endif
 
-#define SX_PROTOCOL             1
 #define SX_CHUNK                120
 #define SX_LINE                 512
 
@@ -29,21 +105,6 @@
 #if !defined SX_MAX_IFP
     #define SX_MAX_IFP          32
 #endif
-
-#define SX_CLIENT_NONE          0
-#define SX_CLIENT_037R1         1
-#define SX_CLIENT_03DL          2
-#define SX_CLIENT_ANDROID       3
-
-#define SX_MODEL_PED            0
-#define SX_MODEL_VEHICLE        1
-#define SX_MODEL_OBJECT         2
-#define SX_MODEL_WEAPON         3
-
-#define SX_ATTACH_WORLD         0
-#define SX_ATTACH_PLAYER        1
-#define SX_ATTACH_VEHICLE       2
-#define SX_ATTACH_OBJECT        3
 
 const SX_RPC_SERVER_COMMAND = 50;
 
@@ -103,10 +164,6 @@ static
     gSX_IfpCount,
     bool:gSX_Active[MAX_PLAYERS],
     gSX_Client[MAX_PLAYERS];
-
-forward SX_OnPlayerReady(playerid, client);
-forward SX_OnPlayerUIClick(playerid, elementid);
-forward SX_OnPlayerFileStatus(playerid, const file[], success);
 
 stock SX_Send(playerid, const line[])
 {
@@ -744,4 +801,6 @@ public OnPlayerDisconnect(playerid, reason)
 #define OnPlayerDisconnect SX_OnPlayerDisconnect
 #if defined SX_OnPlayerDisconnect
     forward SX_OnPlayerDisconnect(playerid, reason);
+#endif
+
 #endif

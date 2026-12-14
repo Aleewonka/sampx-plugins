@@ -64,8 +64,9 @@ supported file types: `.dff .txd .col .ifp .dat .wav .mp3 .ogg`
 ```
 client/            sampx.asi source (pc)
 android/           libsampx.so source, aml mod for gta sa android (experimental)
-server/sampx_http/ optional server plugin, serves assets over tcp on the game port
-pawn/sampx.inc     pawn api
+server/omp/        native open.mp component (sampx.dll / sampx.so, includes http server)
+server/sampx_http/ optional legacy sa-mp server plugin, serves assets over tcp on the game port
+pawn/sampx.inc     pawn api (dual-mode: open.mp native + legacy sa-mp)
 examples/          sxtest.pwn, demo filterscript (/sxmenu)
 tools/             generates sample sounds and a timecyc preset
 docs/              wire protocol reference
@@ -119,6 +120,38 @@ configuration lives in `plugins/sampx_http.cfg` (port, folder, connection limits
 traversal, no hidden files.
 
 ## server setup
+
+### open.mp (recommended)
+
+copy `sampx.dll` (windows) or `sampx.so` (linux) into your server's `components/` folder and
+`pawn/sampx.inc` into `qawno/include/`. no `pawn.raknet` or `sampx_http` plugin is required —
+the component handles `/sx` protocol commands, state sync, and embedded http asset hosting natively.
+
+include order in your gamemode/filterscript:
+
+```pawn
+#include <open.mp>
+#include <sampx>
+```
+
+optional `config.json` settings (auto-populated with defaults on first boot):
+
+```json
+{
+  "sampx": {
+    "asset_url": "",
+    "http": {
+      "enabled": true,
+      "port": 7777,
+      "dir": "sampx_assets",
+      "max_connections": 64,
+      "max_per_ip": 4
+    }
+  }
+}
+```
+
+### sa-mp legacy
 
 requires [pawn.raknet](https://github.com/katursis/Pawn.RakNet). include order:
 
@@ -176,7 +209,14 @@ cmake --build client/build --config Release
 
 release only, samp-api struct layouts differ in debug builds.
 
-sampx_http: `build.bat` on windows (vs 2022 build tools), `build_linux.sh` on linux (g++-multilib).
+open.mp component:
+
+```
+cmake -S server/omp -B server/omp/build -A Win32
+cmake --build server/omp/build --config Release
+```
+
+sampx_http (legacy sa-mp): `build.bat` on windows (vs 2022 build tools), `build_linux.sh` on linux (g++-multilib).
 
 ## android (aml)
 

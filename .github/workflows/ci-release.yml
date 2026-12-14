@@ -1,0 +1,339 @@
+name: Build & Release
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+      - 'graphify-out/**'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version increment type'
+        required: true
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+jobs:
+  compute-version:
+    name: Compute Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      major: ${{ steps.ver.outputs.major }}
+      minor: ${{ steps.ver.outputs.minor }}
+      patch: ${{ steps.ver.outputs.patch }}
+      should_release: ${{ steps.ver.outputs.should_release }}
+
+    steps:
+      - name: Checkout repository history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Calculate next sequential SemVer
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git fetch --tags --force
+          LATEST_TAG="$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+
+          BUMP="patch"
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ github.event.inputs.bump }}" ]]; then
+            BUMP="${{ github.event.inputs.bump }}"
+          fi
+
+          if [[ -z "$LATEST_TAG" ]]; then
+            MAJOR=1
+            MINOR=0
+            PATCH=0
+          else
+            RAW="${LATEST_TAG#v}"
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$RAW"
+            case "$BUMP" in
+              major)
+                MAJOR=$((MAJOR + 1))
+                MINOR=0
+                PATCH=0
+                ;;
+              minor)
+                MINOR=$((MINOR + 1))
+                PATCH=0
+                ;;
+              patch)
+                PATCH=$((PATCH + 1))
+                ;;
+              *)
+                echo "::error::Unsupported bump type '$BUMP'"
+                exit 1
+                ;;
+            esac
+          fi
+
+          VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          TAG="v${VERSION}"
+
+          if [[ "${{ github.event_name }}" == "push" || "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            SHOULD_RELEASE="true"
+          else
+            SHOULD_RELEASE="false"
+          fi
+
+          echo "Latest tag: ${LATEST_TAG:-<none>}"
+          echo "Next version: ${TAG} (bump=${BUMP}, release=${SHOULD_RELEASE})"
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "major=${MAJOR}" >> "$GITHUB_OUTPUT"
+          echo "minor=${MINOR}" >> "$GITHUB_OUTPUT"
+          echo "patch=${PATCH}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+
+  build-omp-windows:
+    name: Build open.mp Component (Windows x86)
+    needs: [compute-version]
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          cmake -S server/omp -B build-omp-win -A Win32 `
+            -DSAMPX_VERSION_MAJOR=${{ needs.compute-version.outputs.major }} `
+            -DSAMPX_VERSION_MINOR=${{ needs.compute-version.outputs.minor }} `
+            -DSAMPX_VERSION_PATCH=${{ needs.compute-version.outputs.patch }}
+
+      - name: Build sampx.dll (Release)
+        shell: pwsh
+        run: cmake --build build-omp-win --config Release --parallel
+
+      - name: Verify PE x86 binary
+        shell: pwsh
+        run: |
+          $dll = "build-omp-win/Release/sampx.dll"
+          if (-not (Test-Path $dll)) { throw "Missing $dll" }
+          python -c "import struct, sys; f=open(sys.argv[1],'rb'); f.seek(0x3C); pe=struct.unpack('<I',f.read(4))[0]; f.seek(pe+4); m=struct.unpack('<H',f.read(2))[0]; assert m==0x014C, f'Expected x86 (0x014C), got 0x{m:04X}'; print('Verified PE x86:', sys.argv[1])" $dll
+
+      - name: Upload sampx.dll
+        uses: actions/upload-artifact@v4
+        with:
+          name: omp-windows-x86
+          path: build-omp-win/Release/sampx.dll
+
+  build-omp-linux:
+    name: Build open.mp Component (Linux x86)
+    needs: [compute-version]
+    runs-on: ubuntu-latest
+    container:
+      image: ubuntu:20.04
+
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      CMAKE_VERSION: 3.31.10
+
+    steps:
+      - name: Install multilib toolchain & CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          dpkg --add-architecture i386 || true
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git build-essential curl tar python3 \
+            binutils gcc-multilib g++-multilib linux-libc-dev:i386
+
+          curl -fsSL -o cmake.tar.gz "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz"
+          mkdir -p /opt/cmake
+          tar -xzf cmake.tar.gz -C /opt/cmake --strip-components=1
+          rm -f cmake.tar.gz
+          echo "/opt/cmake/bin" >> "$GITHUB_PATH"
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S server/omp -B build-omp-linux \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_FLAGS="-m32" \
+            -DCMAKE_CXX_FLAGS="-m32" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-m32" \
+            -DSAMPX_VERSION_MAJOR=${{ needs.compute-version.outputs.major }} \
+            -DSAMPX_VERSION_MINOR=${{ needs.compute-version.outputs.minor }} \
+            -DSAMPX_VERSION_PATCH=${{ needs.compute-version.outputs.patch }}
+
+      - name: Build sampx.so (Release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake --build build-omp-linux --parallel
+
+      - name: Verify ELF32 binary & GLIBC symbols
+        shell: bash
+        run: |
+          set -euo pipefail
+          SO_FILE="build-omp-linux/sampx.so"
+          test -f "$SO_FILE"
+          python3 - "$SO_FILE" <<'PYCODE'
+          import sys
+          with open(sys.argv[1], "rb") as f:
+              ident = f.read(5)
+          assert ident[:4] == b"\x7fELF" and ident[4] == 1, f"Expected ELF32, got {ident!r}"
+          print(f"Verified ELF32: {sys.argv[1]}")
+          PYCODE
+          nm -D "$SO_FILE" | grep -q "ComponentEntryPoint"
+          objdump -T "$SO_FILE" | grep -Eo 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu || true
+
+      - name: Upload sampx.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: omp-linux-x86
+          path: build-omp-linux/sampx.so
+
+  build-client-win32:
+    name: Build PC Client Plugin (Windows 32-bit)
+    needs: [compute-version]
+    runs-on: windows-latest
+
+    env:
+      PLUGIN_SDK_SHA: 15f15b60bbf74c106e1b496ff92c98764abf4605
+      PLUGIN_SDK_DIR: ${{ runner.temp }}\plugin-sdk
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache built plugin-sdk
+        id: cache-plugin-sdk
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.PLUGIN_SDK_DIR }}
+          key: plugin-sdk-${{ env.PLUGIN_SDK_SHA }}-win32-release-v1
+
+      - name: Setup MSBuild
+        if: steps.cache-plugin-sdk.outputs.cache-hit != 'true'
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Clone & build plugin-sdk (plugin_sa Release x86)
+        if: steps.cache-plugin-sdk.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (Test-Path $env:PLUGIN_SDK_DIR) { Remove-Item -Recurse -Force $env:PLUGIN_SDK_DIR }
+          git clone --recursive https://github.com/DK22Pac/plugin-sdk.git $env:PLUGIN_SDK_DIR
+          git -C $env:PLUGIN_SDK_DIR checkout $env:PLUGIN_SDK_SHA
+          git -C $env:PLUGIN_SDK_DIR submodule update --init --recursive
+
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsVer = & $vswhere -latest -property installationVersion
+          $action = if ($vsVer -match "^18\.") { "vs2026" } else { "vs2022" }
+          Write-Host "Using premake5 action: $action (VS $vsVer)"
+
+          & "$env:PLUGIN_SDK_DIR\tools\premake\premake5.exe" $action --file="$env:PLUGIN_SDK_DIR\tools\premake\premake5.lua"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $sln = if (Test-Path "$env:PLUGIN_SDK_DIR\plugin.slnx") { "$env:PLUGIN_SDK_DIR\plugin.slnx" } else { "$env:PLUGIN_SDK_DIR\plugin.sln" }
+          msbuild $sln /property:Configuration=Release /property:Platform="Mixed Platforms" /target:plugin_sa /m /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if (-not (Test-Path "$env:PLUGIN_SDK_DIR\output\lib\Plugin.lib")) {
+            throw "Plugin.lib not found after building plugin_sa"
+          }
+
+      - name: Configure client (Win32)
+        shell: pwsh
+        run: |
+          cmake -S client -B build-client -A Win32 -DPLUGIN_SDK_DIR="$env:PLUGIN_SDK_DIR"
+
+      - name: Build sampx.asi (Release)
+        shell: pwsh
+        run: cmake --build build-client --config Release --parallel
+
+      - name: Verify PE x86 binary
+        shell: pwsh
+        run: |
+          $asi = "build-client/Release/sampx.asi"
+          if (-not (Test-Path $asi)) { throw "Missing $asi" }
+          python -c "import struct, sys; f=open(sys.argv[1],'rb'); f.seek(0x3C); pe=struct.unpack('<I',f.read(4))[0]; f.seek(pe+4); m=struct.unpack('<H',f.read(2))[0]; assert m==0x014C, f'Expected x86 (0x014C), got 0x{m:04X}'; print('Verified PE x86:', sys.argv[1])" $asi
+
+      - name: Upload sampx.asi
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-win32
+          path: build-client/Release/sampx.asi
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [compute-version, build-omp-windows, build-omp-linux, build-client-win32]
+    if: needs.compute-version.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: temp-artifacts
+
+      - name: Package release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.compute-version.outputs.version }}"
+
+          mkdir -p release-assets
+          mkdir -p pkg-omp-win/components pkg-omp-win/qawno/include pkg-omp-win/docs
+          mkdir -p pkg-omp-linux/components pkg-omp-linux/qawno/include pkg-omp-linux/docs
+          mkdir -p pkg-client-win32
+
+          cp temp-artifacts/omp-windows-x86/sampx.dll pkg-omp-win/components/sampx.dll
+          cp pawn/sampx.inc pkg-omp-win/qawno/include/sampx.inc
+          cp docs/protocol.md pkg-omp-win/docs/protocol.md
+
+          cp temp-artifacts/omp-linux-x86/sampx.so pkg-omp-linux/components/sampx.so
+          cp pawn/sampx.inc pkg-omp-linux/qawno/include/sampx.inc
+          cp docs/protocol.md pkg-omp-linux/docs/protocol.md
+
+          cp temp-artifacts/client-win32/sampx.asi pkg-client-win32/sampx.asi
+
+          (cd pkg-omp-win && zip -r "../release-assets/sampx-omp-windows-v${VERSION}.zip" .)
+          (cd pkg-omp-linux && zip -r "../release-assets/sampx-omp-linux-v${VERSION}.zip" .)
+          (cd pkg-client-win32 && zip -r "../release-assets/sampx-client-pc-x86-v${VERSION}.zip" .)
+
+          cp temp-artifacts/omp-windows-x86/sampx.dll release-assets/sampx.dll
+          cp temp-artifacts/omp-linux-x86/sampx.so release-assets/sampx.so
+          cp temp-artifacts/client-win32/sampx.asi release-assets/sampx.asi
+          cp pawn/sampx.inc release-assets/sampx.inc
+
+          ls -lh release-assets
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.compute-version.outputs.tag }}
+          name: ${{ needs.compute-version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: release-assets/*
