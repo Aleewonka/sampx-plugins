@@ -13,7 +13,7 @@
 - **open.mp Server Component (`server/omp/`):** C++17, CMake 3.20+, `open.mp-sdk` + `pawn` AMX + `pawn-natives` (auto-detected locally in `references/` or fetched via `FetchContent`), Winsock2 / POSIX sockets. Output: `sampx.dll` / `sampx.so` (x86). Replaces `Pawn.RakNet` + `sampx_http` on open.mp servers while preserving `#SX:` / `/sx` wire protocol parity.
 - **Legacy HTTP Asset Server Plugin (`server/sampx_http/`):** C++17, Winsock2 (`ws2_32.lib` on Windows) / POSIX sockets (`-m32 -lpthread` on Linux). Output: `sampx_http.dll` / `sampx_http.so`.
 - **Server Scripting (`pawn/` & `examples/`):** Pawn (`sampx.inc` dual-mode: native bindings under `_INC_open_mp` / `SAMPX_OMP`, legacy `Pawn.RakNet` stock implementation otherwise).
-- **CI/CD (`.github/workflows/ci-release.yml`):** Automated builds for `sampx.dll` (x86), `sampx.so` (x86 on `ubuntu:20.04`), and `sampx.asi` (32-bit PC) with sequential SemVer tagging & GitHub Releases.
+- **CI/CD (`.github/workflows/ci-release.yml`, `.github/workflows/ci-android.yml`):** Automated builds for `sampx.dll` (x86), `sampx.so` (x86 on `ubuntu:20.04`), and `sampx.asi` (32-bit PC) with sequential SemVer tagging & GitHub Releases (`ci-release.yml`), plus standalone Android Client CI (`ci-android.yml`) for AML (`armeabi-v7a`, `arm64-v8a`) and ReSAMP (`arm64-v8a`).
 - **Tooling (`tools/`):** Python 3 (`sampx_make_assets.py`) for generating sample `.wav` audio and `tc_crimson.dat`.
 
 ---
@@ -81,7 +81,8 @@ sampx-plugins/
 ├── pawn/
 │   └── sampx.inc            # Dual-mode Pawn API (native under open.mp; Pawn.RakNet stocks on SA-MP)
 ├── .github/workflows/
-│   └── ci-release.yml       # Auto-versioned CI/CD for sampx.dll, sampx.so, and sampx.asi
+│   ├── ci-release.yml       # Auto-versioned CI/CD for sampx.dll, sampx.so, and sampx.asi
+│   └── ci-android.yml       # Standalone Android client CI for AML (32/64-bit) and ReSAMP
 ├── examples/
 │   └── sxtest.pwn           # Comprehensive demo filterscript (/sxmenu)
 ├── docs/

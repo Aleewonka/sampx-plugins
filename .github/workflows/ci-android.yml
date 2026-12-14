@@ -1,0 +1,192 @@
+name: Build Android Client
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'android/**'
+      - '.github/workflows/ci-android.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'android/**'
+      - '.github/workflows/ci-android.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    name: Build (${{ matrix.label }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: aml-armeabi-v7a
+            label: AML 32-bit (armeabi-v7a)
+            abi: armeabi-v7a
+            resamp: "OFF"
+            needs_aml: true
+            output_lib: libsampx.so
+            elf_class: 1
+            elf_machine: 40
+            export_sym: OnModLoad
+          - id: aml-arm64-v8a
+            label: AML 64-bit (arm64-v8a)
+            abi: arm64-v8a
+            resamp: "OFF"
+            needs_aml: true
+            output_lib: libsampx.so
+            elf_class: 2
+            elf_machine: 183
+            export_sym: OnModLoad
+          - id: resamp-arm64-v8a
+            label: ReSAMP 64-bit (arm64-v8a)
+            abi: arm64-v8a
+            resamp: "ON"
+            needs_aml: false
+            output_lib: libsampx_resamp.so
+            elf_class: 2
+            elf_machine: 183
+            export_sym: sampx_resa_init
+
+    env:
+      AML_SHA: ac3ea63af76399c3ab926bb9411f778ccaf40819
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Ninja & verify Android NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ninja >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ninja-build
+          fi
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}}"
+          if [[ -z "$NDK_DIR" || ! -f "$NDK_DIR/build/cmake/android.toolchain.cmake" ]]; then
+            echo "::error::Android NDK toolchain not found (NDK_DIR='$NDK_DIR')"
+            exit 1
+          fi
+          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "Using Android NDK: $NDK_DIR"
+          cmake --version
+          ninja --version
+
+      - name: Set AML_DIR path
+        if: matrix.needs_aml
+        shell: bash
+        run: echo "AML_DIR=${{ runner.temp }}/AndroidModLoader" >> "$GITHUB_ENV"
+
+      - name: Cache AndroidModLoader
+        if: matrix.needs_aml
+        id: cache-aml
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/AndroidModLoader
+          key: aml-${{ env.AML_SHA }}-v1
+
+      - name: Clone AndroidModLoader
+        if: matrix.needs_aml && steps.cache-aml.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf "$AML_DIR"
+          git clone https://github.com/RusJJ/AndroidModLoader.git "$AML_DIR"
+          git -C "$AML_DIR" checkout "$AML_SHA"
+          test -f "$AML_DIR/mod/amlmod.h"
+
+      - name: Configure CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          CMAKE_ARGS=(
+            -S android
+            -B "build-android-${{ matrix.id }}"
+            -G Ninja
+            -DCMAKE_BUILD_TYPE=Release
+            "-DCMAKE_TOOLCHAIN_FILE=$NDK_DIR/build/cmake/android.toolchain.cmake"
+            "-DANDROID_ABI=${{ matrix.abi }}"
+            -DANDROID_PLATFORM=android-21
+            "-DSAMPX_RESAMP=${{ matrix.resamp }}"
+          )
+          if [[ "${{ matrix.needs_aml }}" == "true" ]]; then
+            CMAKE_ARGS+=("-DAML_DIR=$AML_DIR")
+          fi
+          cmake "${CMAKE_ARGS[@]}"
+
+      - name: Build ${{ matrix.output_lib }}
+        shell: bash
+        run: cmake --build "build-android-${{ matrix.id }}" --parallel
+
+      - name: Verify ELF binary & exported symbol
+        shell: bash
+        run: |
+          set -euo pipefail
+          SO_PATH="build-android-${{ matrix.id }}/${{ matrix.output_lib }}"
+          test -f "$SO_PATH"
+          python3 - "$SO_PATH" "${{ matrix.elf_class }}" "${{ matrix.elf_machine }}" <<'PYCODE'
+          import struct, sys
+          path, exp_class, exp_machine = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+          with open(path, "rb") as f:
+              hdr = f.read(20)
+          assert hdr[:4] == b"\x7fELF", f"Not an ELF file: {hdr[:4]!r}"
+          assert hdr[4] == exp_class, f"Expected ELF class {exp_class}, got {hdr[4]}"
+          machine = struct.unpack("<H", hdr[18:20])[0]
+          assert machine == exp_machine, f"Expected e_machine {exp_machine}, got {machine}"
+          print(f"Verified ELF (class={hdr[4]}, machine={machine}): {path}")
+          PYCODE
+          nm -D "$SO_PATH" | grep -q "${{ matrix.export_sym }}"
+          echo "Verified symbol: ${{ matrix.export_sym }}"
+
+      - name: Upload ${{ matrix.id }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.id }}
+          path: build-android-${{ matrix.id }}/${{ matrix.output_lib }}
+          if-no-files-found: error
+
+  package-android:
+    name: Package Android Client Bundle
+    needs: [build-android]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: temp-artifacts
+
+      - name: Assemble Android client bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bundle/aml/armeabi-v7a bundle/aml/arm64-v8a bundle/resamp/arm64-v8a
+
+          cp temp-artifacts/android-aml-armeabi-v7a/libsampx.so bundle/aml/armeabi-v7a/libsampx.so
+          cp android/sampx.ini.example bundle/aml/armeabi-v7a/sampx.ini.example
+
+          cp temp-artifacts/android-aml-arm64-v8a/libsampx.so bundle/aml/arm64-v8a/libsampx.so
+          cp android/sampx.ini.example bundle/aml/arm64-v8a/sampx.ini.example
+
+          cp temp-artifacts/android-resamp-arm64-v8a/libsampx_resamp.so bundle/resamp/arm64-v8a/libsampx_resamp.so
+          cp android/resamp/sampx.lua bundle/resamp/arm64-v8a/sampx.lua
+          cp android/sampx.ini.example bundle/resamp/arm64-v8a/sampx.ini.example
+
+          ls -lhR bundle
+
+      - name: Upload sampx-android-bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: sampx-android-bundle
+          path: bundle/
+          if-no-files-found: error
